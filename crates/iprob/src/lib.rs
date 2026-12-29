@@ -13,7 +13,8 @@
 //!
 //! [`arrow`] puts this in one picture: spaces, and Markov kernels as arrows
 //! between them, which compose, run side by side and invert. [`mod@given`] is conditional
-//! expectation given any arrow out of a space. [`decide`] builds
+//! expectation given any arrow out of a space, and [`mod@change`] turns one distribution into
+//! another by weights. [`decide`] builds
 //! hypothesis tests, sufficient statistics and the comparison of experiments out
 //! of those arrows, and [`causal`] keeps a diagram of them that can be edited, to
 //! ask what would happen if. [`classes`] looks at all models of one shape at once.
@@ -42,6 +43,7 @@
 pub mod arrow;
 pub mod case;
 pub mod causal;
+pub mod change;
 pub mod classes;
 pub mod counts;
 pub mod decide;
@@ -59,6 +61,7 @@ pub mod sketch;
 
 pub use arrow::{Arrow, Inverse, Space};
 pub use causal::{adjust, bounds, Bounds, Diagram};
+pub use change::{change, reweigh, Change};
 pub use classes::{Containment, Independence, ModelClass, Rule};
 pub use counts::{adjusted_effect, effect_bounds, fisher, proportion, Counts, Interval};
 pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};

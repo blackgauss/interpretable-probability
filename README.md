@@ -92,6 +92,27 @@ In `cargo run --example coarser_view`, a forecast that knows only the site is ex
 right for every site, and wrong for every device. Whether a forecast is right depends on
 the view it is judged from.
 
+### Another crowd
+
+`change(&from, &to)` is the change of measure between two distributions: how many times
+as likely each point becomes. That one ratio has many names.
+
+| from | to | the usual name |
+|---|---|---|
+| the prior | the posterior | the evidence for each point |
+| data in one state | data in the other | the likelihood ratio, which the best test uses |
+| what is seen | what stepping in would do | inverse probability weights |
+| the people asked | everyone | survey weights |
+
+`mean` uses it to answer a question about the second distribution from the first. `lost`
+says how much no reweighting can reach, because the first never shows it, and `worth` how
+much one observation still counts for. Seen through a view, the ratio is its own
+conditional mean, and the conditional mean of anything that is never negative is such a
+ratio, up to scale.
+
+`cargo run --example other_crowd` corrects a survey and finds the effect of a drug by the
+same step.
+
 ## Drawings that commute
 
 Finite spaces and arrows form a category, and a `Sketch` is a drawing in it: objects,
