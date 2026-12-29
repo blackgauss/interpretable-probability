@@ -7,54 +7,50 @@
 use iprob::{check, rat_f64, rat_int, unseen, Arrow, Counts, HiddenClass, Logistic, ModelClass, Rational, Result, Space};
 
 fn main() -> Result<()> {
-    // Who was admitted, from the example `berkeley`, given sex and department.
-    let sex = Space::new("sex", &["man", "woman"])?;
-    let department = Space::new("department", &["A", "B", "C", "D", "E", "F"])?;
-    let admission = Space::new("admission", &["yes", "no"])?;
-    #[rustfmt::skip]
-    let people = [
-        [512, 313], [353, 207], [120, 205], [138, 279], [53, 138], [22, 351], // men, from A to F
-        [ 89,  19], [ 17,   8], [202, 391], [131, 244], [94, 299], [24, 317], // women
-    ];
-    let seen = Counts::new(&sex.times(&department), &admission, &people.map(|row| row.to_vec()))?;
+    // For whom a treatment worked, from the example `kidney_stones`, given the size of the
+    // stones and the treatment.
+    let stones = Space::new("stones", &["small", "large"])?;
+    let treatment = Space::new("treatment", &["A", "B"])?;
+    let result = Space::new("result", &["worked", "failed"])?;
+    let patients = [[81, 6], [234, 36], [192, 71], [55, 25]]; // small with A and B, then large
+    let seen = Counts::new(&stones.times(&treatment), &result, &patients.map(|row| row.to_vec()))?;
 
-    let half = Rational::new(1.into(), 2.into());
+    let none = rat_int(0); // no extra counts, as nothing here is rare
     let shape = |from: &[&str]| {
-        ModelClass::new().with(&sex, &[])?.with(&department, &["sex"])?.with(&admission, from)
+        ModelClass::new().with(&stones, &[])?.with(&treatment, &["stones"])?.with(&result, from)
     };
-    let (by_department, by_both) = (shape(&["department"])?, shape(&["sex", "department"])?);
-    let groups = |n| HiddenClass::mixture(&Space::numbered("group", n)?, &[sex.clone(), department.clone(), admission.clone()]);
-    let (two, four) = (groups(2)?, groups(4)?);
+    let shapes = [shape(&[])?, shape(&["treatment"])?, shape(&["stones"])?, shape(&["stones", "treatment"])?];
+    let two = HiddenClass::mixture(&Space::numbered("group", 2)?, &[stones.clone(), treatment.clone(), result.clone()])?;
 
     // A model is any function from counts to an arrow, so it takes a few lines to add one:
-    // only women who apply to department A are different from the others there.
+    // only the small stones that got treatment A are different from the others.
     let one_exception = |counts: &Counts| {
         let rate = |rows: &[usize]| {
             let sum = |y: usize| rows.iter().map(|&x| counts.rows()[x][y]).sum::<u64>();
-            let yes = (rat_int(sum(0) as i64) + &half) / rat_int(sum(0) as i64 + sum(1) as i64 + 1);
+            let yes = Rational::new(sum(0).into(), (sum(0) + sum(1)).into());
             vec![yes.clone(), rat_int(1) - yes]
         };
-        let row = |x: usize| if x % 6 == 0 { rate(&[x]) } else { rate(&[x % 6, x % 6 + 6]) };
-        Arrow::new(counts.source(), counts.target(), &(0..12).map(row).collect::<Vec<_>>())
+        let others = rate(&[1, 2, 3]);
+        Arrow::new(counts.source(), counts.target(), &[rate(&[0]), others.clone(), others.clone(), others])
     };
 
     type Learn<'a> = Box<dyn Fn(&Counts) -> Result<Arrow> + Sync + 'a>;
     let models: Vec<(&str, Learn)> = vec![
-        ("diagram: department only", Box::new(|c| by_department.predict(c, &half))),
-        ("diagram: sex and department", Box::new(|c| by_both.predict(c, &half))),
-        ("weights: sex + department", Box::new(|c| Logistic::predict(c, 0.0))),
-        ("2 hidden groups", Box::new(|c| two.predict(c, &half, 5, 1))),
-        ("4 hidden groups", Box::new(|c| four.predict(c, &half, 5, 1))),
-        ("own: sex matters in A only", Box::new(one_exception)),
+        ("diagram: nothing matters", Box::new(|c| shapes[0].predict(c, &none))),
+        ("diagram: treatment", Box::new(|c| shapes[1].predict(c, &none))),
+        ("diagram: size", Box::new(|c| shapes[2].predict(c, &none))),
+        ("diagram: size and treatment", Box::new(|c| shapes[3].predict(c, &none))),
+        ("weights: size + treatment", Box::new(|c| Logistic::predict(c, 0.0))),
+        ("2 hidden groups", Box::new(|c| two.predict(c, &none, 10, 1))),
+        ("own: small with A stand out", Box::new(one_exception)),
     ];
-    println!("{:<28}  {:>8}  {:>6}  {:>10}", "", "misfit", "luck", "new person");
+    println!("{:<28}  {:>8}  {:>6}  {:>11}", "", "misfit", "luck", "new patient");
     for (name, learn) in &models {
-        let found = check(learn, &seen, 399, 1)?;
-        println!("{name:<28}  {:>8.5}  {:>6.3}  {:>10.5}", found.misfit.value(), rat_f64(&found.luck), unseen(learn, &seen)?.value());
+        let found = check(learn, &seen, 999, 1)?;
+        println!("{name:<28}  {:>8.5}  {:>6.3}  {:>11.5}", found.misfit.value(), rat_f64(&found.luck), unseen(learn, &seen)?.value());
     }
-    println!("\nThe last one was made up after looking at the table, which flatters it.");
 
-    println!("\nWhere the weights fail, and how often luck gives as much:\n");
-    print!("{}", check(&models[2].1, &seen, 399, 1)?.describe());
+    println!("\nWhere a model with only the treatment fails, and how often luck gives as much:\n");
+    print!("{}", check(&models[1].1, &seen, 999, 1)?.describe());
     Ok(())
 }

@@ -71,29 +71,32 @@ the trained models have been connected to the picture.
 
 ## One table, five questions
 
-In 1973, 4,526 people applied to the six largest graduate departments at Berkeley. 45% of
-the men were admitted, and 30% of the women. A statistical model of this is a set of
-arrows, and `cargo run --release --example berkeley` asks the same things of each one:
+In 1986, a study compared two treatments for kidney stones in 700 patients. A worked for 78% of
+those who got it, and B for 83%. But A worked more often for small stones, 93% against 87%, and
+also for large ones, 73% against 69%. It looks worse overall because it was mostly given to
+patients with large stones, which are harder to treat.
 
-| | in this library | for sex -> department -> admission |
+A statistical model of this is a set of arrows, and `cargo run --release --example kidney_stones`
+asks the same things of each one:
+
+| | in this library | for treatment <- stones -> result |
 |---|---|---|
-| What can it say? | `ModelClass` | sex matters only through the choice of department |
+| What can it say? | `ModelClass` | the size decides the treatment and the result, and the treatment does nothing |
 | Which version is nearest to the data? | `fit` | the rates that were seen, for each arrow |
-| How far off is it, and where? | `gap`, `cases` | 0.0035 bits, 88% of that in department A |
-| Is that more than luck? | `test` | yes: luck gives as much in 2 of 1,000 shuffles |
-| How well will it predict? | `unseen`, `shortfall` | nearly as well as the model with all links |
+| How far off is it, and where? | `gap`, `cases` | 0.0036 bits, 84% of that for small stones |
+| Is that more than luck? | `test` | it need not be: luck gives as much in 19 of 100 shuffles |
+| How well will it predict? | `unseen`, `shortfall` | about as well as the model with all links |
 
-Most of the difference comes from where people applied: more women chose departments that
-admit few. That link accounts for 0.1945 bits. What is left is small, but real, and it
-runs the other way: department A admitted 82% of the women and 62% of the men. In each of
-the other five, the difference could be luck.
+A model without the size is 0.2392 bits off, and luck does not explain that. So the size
+matters a lot, and 700 patients are too few to be sure that A is better.
 
-If the full model were the truth, it would take more than 1,000 people before it predicts
-better than the one without the direct link.
+If all of them had been given the same treatment, A would have worked for 83.3% and B for
+77.9% (`adjust`). That is right only if nothing else both decided who got what and mattered for
+the result, which the table cannot show. And the range that the sample allows is wide, from 14
+points worse to 23.5 points better (`adjusted_effect`, which is cautious).
 
-This describes the table. It does not show why people chose the departments they did, or
-that anyone was treated fairly. The data are from Bickel, Hammel and O'Connell, "Sex Bias in
-Graduate Admissions" (Science, 1975).
+The data are from Charig and others (British Medical Journal, 1986), split by size as in Julious
+and Mullee, "Confounding and Simpson's paradox" (BMJ, 1994).
 
 ### Any kind of model
 
@@ -103,24 +106,25 @@ questions are answered once for all of them: `misfit` says how far it is from th
 learned from, `check` where it fails and whether that is more than luck, and `unseen` how well
 it does on a draw that was left out.
 
-`cargo run --release --example side_by_side` predicts who was admitted, in bits per person:
+`cargo run --release --example side_by_side` predicts for whom the treatment worked, in bits per
+patient:
 
-| | misfit | luck gives as much | new person |
+| | misfit | luck gives as much | new patient |
 |---|---|---|---|
-| a diagram: department only | 0.00347 | 0.3% | 0.82893 |
-| a diagram: sex and department | 0.00001 | 58% | 0.82740 |
-| logistic regression: sex + department | 0.00322 | 0.3% | 0.82901 |
-| 2 hidden groups | 0.03840 | 0.3% | 0.86301 |
-| 4 hidden groups | 0.00003 | 53% | 0.82733 |
-| a function of one's own: sex matters in A only | 0.00043 | 76% | 0.82622 |
+| a diagram: nothing matters | 0.03413 | 0.1% | 0.71825 |
+| a diagram: treatment | 0.03175 | 0.1% | 0.71795 |
+| a diagram: size | 0.00356 | 18% | 0.68976 |
+| a diagram: size and treatment | 0.00000 | 100% | 0.69058 |
+| logistic regression: size + treatment | 0.00104 | 32% | **0.68920** |
+| 2 hidden groups | 0.00356 | 8% | 0.68976 |
+| a function of one's own: only small stones with A stand out | 0.02110 | 0.1% | 0.70747 |
 
-Three of them fail by more than luck. With 399 samples, 0.3% is the least that can be found.
-For the weights, `check` says where: most of the misfit comes from the women who applied to
-department A, and the men there are off too. Weights need sex to shift the odds alike in every
-department, and that is where it does not.
+Whatever leaves out the size fails by more than luck. With 999 samples, 0.1% is the least that
+can be found. Weights do best: they let both matter, but have less to learn than the full table.
+The differences between the best ones are small, and could be luck.
 
-The last model takes a few lines, and was made up after looking at the table, which flatters
-it. The differences between the best ones are small, and could be luck.
+The last model takes a few lines, and `check` finds that it is wrong. One that is made up to fit
+what the table shows would pass too easily.
 
 ```rust
 let weights = |counts: &Counts| Logistic::predict(counts, 0.0);
@@ -608,7 +612,7 @@ looks at the link that exercise -> sleep -> mood leaves out:
 | 500 | 0.0085 bits | 5% of the time | borderline |
 | 5,000 | 0.0066 bits | 0.01% of the time, the least that 9,999 shuffles can say | yes |
 
-- `Independence::cases` says in which cases a link shows, as in the table of admissions above.
+- `Independence::cases` says in which cases a link shows, as for the kidney stones above.
 - The promise holds for samples of any size: with a limit of 1 in 20, something true is ruled
   out in at most 1 of 20 samples. `ruled_out` keeps to that for all parts of a class together.
 - It asks about one link at a time, and so it sees far smaller effects than `Candidates`, which
@@ -682,17 +686,17 @@ as well.
 `unseen` work here too, and can be compared with those of classes without anything hidden.
 `cargo run --release --example does_hiding_help` asks it twice, in bits:
 
-| | 300 made-up patients, two hidden diseases | | Berkeley admissions | |
+| | 300 made-up patients, two hidden diseases | | the kidney stones | |
 |---|---|---|---|---|
 | | distance | new draw | distance | new draw |
-| no links | 0.4496 | 4.7228 | 0.3343 | 4.4991 |
-| all links | 0.0000 | 4.4001 | 0.0000 | **4.1699** |
-| 2 hidden groups | 0.0511 | **4.3535** | 0.0548 | 4.2216 |
-| 3 hidden groups | 0.0365 | 4.3826 | 0.0106 | 4.1797 |
-| 4 hidden groups | | | 0.0000 | **4.1699** |
+| no links | 0.4496 | 4.7228 | 0.2416 | 2.7221 |
+| treatment <- stones -> result | | | 0.0036 | **2.4882** |
+| all links | 0.0000 | 4.4001 | 0.0000 | 2.4888 |
+| 2 hidden groups | 0.0511 | **4.3535** | 0.0036 | 2.4904 |
+| 3 hidden groups | 0.0365 | 4.3826 | 0.0000 | 2.4889 |
 
-For the patients, two groups predict best, although other models are nearer to the sample.
-For the admissions, hidden groups only catch up once they can say everything that the table does.
+For the made-up patients, two groups predict best, although other models are nearer to the
+sample. For the kidney stones, hidden groups do no better than the size, which was seen.
 
 - **The distance is an upper limit.** The search may have missed a nearer model, so a
   distance above 0 does not show that the class fails. It is not split into parts either.

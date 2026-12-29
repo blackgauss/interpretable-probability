@@ -50,24 +50,20 @@ fn main() -> Result<()> {
     let spaces = names.iter().map(|n| two(n)).collect::<Result<Vec<_>>>()?;
     show(&spaces, &patients, &[("no links", linked(false)?), ("all links", linked(true)?)], &[2, 3])?;
 
-    println!("\nReal: the admissions of the example `berkeley`\n");
-    let sex = Space::new("sex", &["man", "woman"])?;
-    let department = Space::new("department", &["A", "B", "C", "D", "E", "F"])?;
-    let admission = Space::new("admission", &["yes", "no"])?;
-    #[rustfmt::skip]
-    let people = [
-        512, 313,  353, 207,  120, 205,  138, 279,  53, 138,  22, 351, // men, from A to F
-         89,  19,   17,   8,  202, 391,  131, 244,  94, 299,  24, 317, // women
-    ];
-    let shape = |department_from: &[&str], admission_from: &[&str]| {
-        ModelClass::new().with(&sex, &[])?.with(&department, department_from)?.with(&admission, admission_from)
+    println!("\nReal: the patients of the example `kidney_stones`\n");
+    let stones = Space::new("stones", &["small", "large"])?;
+    let treatment = Space::new("treatment", &["A", "B"])?;
+    let result = Space::new("result", &["worked", "failed"])?;
+    let patients = [81, 6, 234, 36, 192, 71, 55, 25];
+    let shape = |treatment_from: &[&str], result_from: &[&str]| {
+        ModelClass::new().with(&stones, &[])?.with(&treatment, treatment_from)?.with(&result, result_from)
     };
     let classes = [
         ("no links", shape(&[], &[])?),
-        ("sex -> department -> admission", shape(&["sex"], &["department"])?),
-        ("all links", shape(&["sex"], &["sex", "department"])?),
+        ("treatment <- stones -> result", shape(&["stones"], &["stones"])?),
+        ("all links", shape(&["stones"], &["stones", "treatment"])?),
     ];
-    show(&[sex.clone(), department.clone(), admission.clone()], &people, &classes, &[2, 3, 4])?;
+    show(&[stones.clone(), treatment.clone(), result.clone()], &patients, &classes, &[2, 3])?;
 
     println!("\nThe distances of hidden groups are upper limits: a search found them.");
     Ok(())
