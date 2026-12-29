@@ -996,7 +996,8 @@ pub struct Filtration {
 }
 
 impl Filtration {
-    /// Build a filtration from a list of partitions of `0..n`.
+    /// Build a filtration from a list of partitions of `0..n`. For what [`Information`]
+    /// tells at each step, that is `information.atoms().atoms().to_vec()`.
     pub fn new(steps: &[Vec<Vec<usize>>]) -> Result<Self> {
         let built: Vec<AtomSpace> = steps
             .iter()

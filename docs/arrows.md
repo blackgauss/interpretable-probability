@@ -93,6 +93,37 @@ program is compiled. Plain lists still work wherever a quantity does. Conditioni
 information builds no table: for 5,000 points in 200 groups it takes 0.03 seconds instead
 of 3, and it also works where the table would be too large.
 
+## Knowing more as you go
+
+In a game of several rounds, what you know grows. That is a `Filtration`: a list of pieces of
+information, each telling at least as much as the one before. Three old ideas rest on it:
+
+| the idea | in plain words | the call |
+|---|---|---|
+| martingale | a fair game: you expect to have later what you have now | `martingale_test` |
+| stopping time | a rule for when to quit that uses only what you know by then | `stopping_time` |
+| Doob decomposition | any game is a part known a round ahead, plus a fair game | `doob` |
+
+In `cargo run --example when_to_quit`, a fair coin is thrown up to four times, for 1 each:
+
+```text
+quit                  end ahead  rounds   gain  a rule you can follow
+play all four              5/16       4      0  true
+when 1 ahead                5/8    19/8      0  true
+after the first loss        1/4    15/8      0  true
+at the highest point        5/8   25/16  19/16  false
+```
+
+A rule can make it likelier to end ahead, but not change what you gain on average. That is a
+theorem, and here it is also checked for every rule there is: all 677 gain exactly 0. Quitting
+at the highest point would pay, but nobody knows at the time that it is the highest.
+
+Doubling the stake after each loss does not help either. And at a roulette wheel, `doob` splits
+what you have into what the wheel takes, 1/19 of every stake, and luck, which is 0 on average.
+
+All of this is for games with a last round. Without one, and with no limit to what you can owe,
+doubling does win.
+
 ## Seeing less
 
 A *view* is any arrow out of a space: one that merges points, forgets a factor, or
