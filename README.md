@@ -5,7 +5,7 @@ and Markov kernels as arrows between them. The mathematics is established; the
 point here is to make it something you can run. Answers are exact and can show
 their working.
 
-- **`iprob`**, the library: spaces and arrows, commutative diagrams, hypothesis tests, comparison of
+- **`iprob`**, the library: spaces and arrows, arrows with normal noise, commutative diagrams, hypothesis tests, comparison of
   experiments, intervals and tests from counts, causal diagrams, classes of models,
   hidden variables, logistic regression, events, conditioning, best linear predictors, stochastic kernels, martingales,
   stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
@@ -65,9 +65,9 @@ The last two never answer with a bare yes or no: the result is a proof that can
 be checked. `cargo run --example better_experiment` shows both kinds.
 
 These work on finite spaces and store whole tables, so they suit small models:
-an arrow may hold at most a million numbers. Continuous distributions and games
-are not here yet, and only naive Bayes and Markov chains among the trained models
-have been connected to the picture.
+an arrow may hold at most a million numbers. Of continuous distributions, only the
+normal ones are here, below, and games are not here yet. Among the trained models, all
+but decision trees have been connected to the picture.
 
 ## Drawings that commute
 
@@ -89,6 +89,30 @@ fits, as long as all evidence can occur.
 
 Every path may go through missing arrows once, which keeps the equations linear. A
 `Diagram`, below, is something else: a causal graph.
+
+## Numbers instead of finite sets
+
+A `Gauss` arrow takes numbers `x` and gives `A x + b` plus normal noise. These arrows
+join, copy and turn round like the finite ones, and still in exact fractions, because
+means and covariances need nothing else. One operation, `conditional`, then covers:
+
+| what is known | what is asked | the usual name |
+|---|---|---|
+| the inputs, under the normal distribution that fits the data | the output | linear regression |
+| the same inputs, measured with noise of variance lambda | the output | ridge regression |
+| all sightings so far | where it is now | Kalman filter |
+
+The first two give the same fractions as `linear_regression` and `ridge` in
+`iprob-train`, which is tested.
+
+`compare` says whether one experiment is better than another for every purpose. In
+`cargo run --example straight_lines`, weighing the sum and the difference of two things
+beats weighing them one at a time, and the program shows how to imitate the worse way
+from the better one.
+
+An arrow may have at most 300 numbers on each side. `compare` needs noise in every
+direction. Finite and normal arrows cannot be mixed yet, so a `Sketch` only takes finite
+ones.
 
 ## What would happen if
 

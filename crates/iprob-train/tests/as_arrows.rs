@@ -1,8 +1,8 @@
 //! Trained models as diagrams. Naive Bayes copies the label once per feature, sends
 //! each copy through its own likelihood, and inverts. A Markov chain uses one arrow
-//! at every step.
+//! at every step. Linear regression and ridge condition a normal distribution.
 
-use iprob::{Arrow, ModelClass, Rational, Space};
+use iprob::{Arrow, Gauss, ModelClass, Rational, Space};
 use serde_json::{json, Value};
 use std::str::FromStr;
 
@@ -79,5 +79,63 @@ fn a_markov_chain_is_one_arrow_used_at_every_step() {
             let said = if said.is_array() { said } else { said.as_object().unwrap().values().next().unwrap() };
             assert_eq!(then.at(0), numbers(said), "{ask}");
         }
+    }
+}
+
+/// Regression fits a normal distribution to the data and conditions on the inputs.
+/// Ridge does the same, but takes the inputs to be measured with noise of variance
+/// lambda.
+#[test]
+fn regression_is_conditioning() {
+    let r = |a: i64, b: i64| Rational::new(a.into(), b.into());
+    let rows: Vec<[i64; 3]> =
+        vec![[1, 2, 3], [2, 0, 1], [3, 5, 9], [4, 1, 2], [0, 3, 7], [5, 5, 8], [-2, 1, 4], [3, -4, -6]];
+    let table: Vec<Vec<Rational>> = rows.iter().map(|row| row.iter().map(|&v| r(v, 1)).collect()).collect();
+    let data = Gauss::of_data(&["a", "b", "y"], &table).unwrap();
+    let request = |model: &str, params: Value| {
+        let x: Vec<_> = rows.iter().map(|v| [v[0], v[1]]).collect();
+        let y: Vec<_> = rows.iter().map(|v| v[2]).collect();
+        let answer = iprob_train::answer_file(&json!({
+            "id": "diagram", "model": model, "params": params, "data": {"x": x, "y": y}, "predict": []
+        }));
+        assert_eq!(answer["ok"], true, "{answer}");
+        let intercept = Rational::from_str(answer["fitted"]["intercept"].as_str().unwrap()).unwrap();
+        (numbers(&answer["fitted"]["coefficients"]), intercept)
+    };
+
+    let line = data.conditional(&["a", "b"], &["y"]).unwrap();
+    assert!(line.unique);
+    assert_eq!((line.arrow.matrix()[0].clone(), line.arrow.shift()[0].clone()), request("linear_regression", json!({})));
+
+    for lambda in [r(1, 10), r(3, 1)] {
+        let o = r(0, 1);
+        let measure = Gauss::new(
+            &["a", "b"],
+            &["a", "b"],
+            &[vec![r(1, 1), o.clone()], vec![o.clone(), r(1, 1)]],
+            &[o.clone(), o.clone()],
+            &[vec![lambda.clone(), o.clone()], vec![o.clone(), lambda.clone()]],
+        )
+        .unwrap();
+        let blurred = data.then(&measure.beside(&Gauss::identity(&["y"]).unwrap()).unwrap()).unwrap();
+        let line = blurred.conditional(&["a", "b"], &["y"]).unwrap().arrow;
+        let ridge = request("ridge", json!({"lambdas": [lambda.to_string()]}));
+        assert_eq!((line.matrix()[0].clone(), line.shift()[0].clone()), ridge);
+
+        // or: small coefficients are likelier, and the noise in y is n times lambda
+        let n = r(rows.len() as i64, 1);
+        let away: Vec<Vec<Rational>> =
+            table.iter().map(|row| row.iter().zip(data.shift()).map(|(x, m)| x - m).collect()).collect();
+        let names: Vec<String> = (0..rows.len()).map(|i| format!("y{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let square = |n: usize, v: Rational| -> Vec<Vec<Rational>> {
+            (0..n).map(|i| (0..n).map(|j| if i == j { v.clone() } else { o.clone() }).collect()).collect()
+        };
+        let prior = Gauss::state(&["a", "b"], &[o.clone(), o.clone()], &square(2, r(1, 1))).unwrap();
+        let inputs: Vec<Vec<Rational>> = away.iter().map(|row| row[..2].to_vec()).collect();
+        let make = Gauss::new(&["a", "b"], &names, &inputs, &vec![o.clone(); names.len()], &square(names.len(), n * &lambda)).unwrap();
+        let seen: Vec<Rational> = away.iter().map(|row| row[2].clone()).collect();
+        let coefficients = make.invert(&prior).unwrap().arrow.at(&seen).unwrap();
+        assert_eq!(coefficients.shift(), ridge.0);
     }
 }

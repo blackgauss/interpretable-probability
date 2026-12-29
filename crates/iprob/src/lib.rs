@@ -19,7 +19,8 @@
 //! [`counts`] says how sure a sample can make you of any of this, and
 //! [`hidden`] deals with what no data show directly. [`logistic`] has arrows given by a
 //! formula instead of a table. [`sketch`] has commutative diagrams, which can be checked
-//! and completed.
+//! and completed. [`gauss`] does for normal distributions what [`arrow`] does for finite
+//! spaces.
 //!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
@@ -42,6 +43,7 @@ pub mod classes;
 pub mod counts;
 pub mod decide;
 pub mod explain;
+pub mod gauss;
 pub mod hidden;
 mod linear;
 pub mod logistic;
@@ -55,6 +57,7 @@ pub use counts::{adjusted_effect, effect_bounds, fisher, proportion, Counts, Int
 pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};
 pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
+pub use gauss::{Gauss, GaussComparison, GaussInverse};
 pub use hidden::{HiddenClass, Learned, Meaning};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use sketch::{Filled, Mismatch, Never, Sketch};
