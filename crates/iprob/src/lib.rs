@@ -108,20 +108,24 @@ pub fn rat_abs(r: &Rational) -> Rational {
     }
 }
 
-/// A rational as a float. `num-rational` renders a ratio as `a/b`, and `f64`'s
-/// `FromStr` parses each half exactly, so the division below is the correctly
-/// rounded value of the ratio — the same number `ToPrimitive::to_f64` would
-/// give, without naming the trait.
+/// A rational as a float, to within the rounding of three steps. The length of the
+/// fraction does not matter, though its size may be beyond the largest float.
 pub fn rat_f64(r: &Rational) -> f64 {
-    let s = r.to_string();
-    match s.split_once('/') {
-        Some((n, d)) => {
-            let nf = n.parse::<f64>().unwrap_or(f64::NAN);
-            let df = d.parse::<f64>().unwrap_or(f64::NAN);
-            nf / df
-        }
-        None => s.parse::<f64>().unwrap_or(f64::NAN),
+    let float = |x: &num_bigint::BigInt| x.to_string().parse::<f64>().expect("digits are a number");
+    let (top, bottom) = (float(r.numer()), float(r.denom()));
+    if top.is_finite() && bottom.is_finite() {
+        return top / bottom;
     }
+    // One of them is beyond the largest float, but their ratio need not be. Keep the
+    // leading binary digits of each, and put the powers of 2 back in two halves, so that
+    // neither is out of range on its own.
+    let lead = |x: &num_bigint::BigInt| {
+        let cut = x.bits().saturating_sub(64);
+        (float(&(x >> cut)), cut as i64)
+    };
+    let ((top, a), (bottom, b)) = (lead(r.numer()), lead(r.denom()));
+    let twos = (a - b).clamp(-4000, 4000) as i32;
+    top / bottom * 2f64.powi(twos / 2) * 2f64.powi(twos - twos / 2)
 }
 
 /// The library's error type. Every failure is a statement about the case, not
@@ -2486,6 +2490,24 @@ mod trait_free_tests {
     /// The constants and the float conversion without naming a trait: the crate
     /// list admits num-traits only as far as num-rational pulls it in, so the
     /// library builds zero, one, the absolute value and the float form itself.
+    /// Fractions with more digits than the largest float has are still ordinary numbers.
+    #[test]
+    fn long_fractions_become_ordinary_floats() {
+        let long = |digits: u32| num_bigint::BigInt::from(10).pow(digits);
+        for digits in [0, 100, 300, 307, 308, 309, 310, 400, 5000] {
+            for (a, b) in [(1, 3), (-22, 7), (999, 1000), (5, 1)] {
+                let r = Rational::new(long(digits) * a + 1, long(digits) * b + 7);
+                let want = if digits == 0 { (a + 1) as f64 / (b + 7) as f64 } else { a as f64 / b as f64 };
+                assert!((rat_f64(&r) / want - 1.0).abs() < 1e-15, "{digits} {a}/{b}: {}", rat_f64(&r));
+            }
+        }
+        // only one side is long
+        assert!((rat_f64(&Rational::new(long(300), long(310) + 1)) / 1e-10 - 1.0).abs() < 1e-15);
+        assert!((rat_f64(&Rational::new(-long(320) - 1, long(20))) / -1e300 - 1.0).abs() < 1e-15);
+        assert_eq!(rat_f64(&Rational::new(long(900), 1.into())), f64::INFINITY);
+        assert_eq!(rat_f64(&Rational::new(1.into(), long(900))), 0.0);
+    }
+
     #[test]
     fn zero_one_abs_and_float() {
         assert_eq!(rat_zero(), rat_int(0));
