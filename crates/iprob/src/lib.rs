@@ -76,6 +76,7 @@ pub mod quantity;
 pub mod regions;
 pub mod sample;
 pub mod sketch;
+pub mod unseen;
 
 pub use arrow::{Arrow, Inverse, Space};
 pub use bits::{Assumption, Bits, Gap};
@@ -102,6 +103,7 @@ pub use pool::{pool, Beta, Chance, Pool};
 pub use quantity::{Quantity, Values};
 pub use regions::{Cut, Extreme, Piece, Reason, Regions};
 pub use sketch::{Filled, Mismatch, Never, Sketch};
+pub use unseen::Shortfall;
 pub use sample::{
     Estimate, Frequency, SampleStats, VectorStats, sample_estimate, sample_frequency,
     sample_mass, sample_stats, sample_vector_stats,

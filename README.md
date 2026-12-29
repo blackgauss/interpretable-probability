@@ -551,6 +551,32 @@ looks at the link that exercise -> sleep -> mood leaves out:
   luck looks rarer than it is.
 - Whether one arrow serves in several places is not tested.
 
+### How much data it takes
+
+A richer model is closer to the truth, but there is more to learn. `shortfall` gives both
+sides, if the truth is known: what the shape misses, and what is lost by learning from so
+few draws. It is a sum over all samples, not a simulation. For the same made-up world, in
+`cargo run --release --example how_much_data`:
+
+| days | no links | exercise -> sleep -> mood | all links |
+|---|---|---|---|
+| 10 | 0.3767 | **0.3229** | 0.3366 |
+| 30 | 0.2395 | **0.1352** | 0.1560 |
+| 100 | 0.1900 | 0.0522 | **0.0511** |
+| 1,000 | 0.1706 | 0.0196 | **0.0051** |
+
+With 30 days, the chain predicts better than the true shape, although it lacks a real link.
+
+`unseen` needs only a sample. It leaves out each draw in turn, learns from the others, and
+says how many bits the one left out takes. On average that is exactly what a new draw takes.
+
+- **Picking the smallest is not always best.** Each number is fair, but with few draws they
+  are noisy, and the smallest can be so by luck. With 30 days, it picks the chain in about
+  half of the samples. On real counts of a rare event, keeping only the links that `test`
+  confirmed predicted better while samples were small. With more data, the two did alike.
+- It is about new draws from the same population. If the chances change, all of this can fail.
+- `shortfall` does not take shared arrows. `unseen` does.
+
 ### One rule in many places
 
 Variables can share an arrow. Then there is one rule to learn, from every place it is
