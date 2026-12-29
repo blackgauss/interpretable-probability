@@ -9,6 +9,8 @@
 //! [`Logistic::predict`] can be compared on the same counts, although the first two describe
 //! how everything comes about, and the last one only the target.
 //!
+//! [`check`] says where a model fails, and whether that is more than luck.
+//!
 //! ```rust
 //! use iprob::{misfit, unseen, Arrow, Counts, Logistic, Space};
 //! let yes_no = |name| Space::new(name, &["yes", "no"]).unwrap();
@@ -28,7 +30,11 @@
 //! assert!(unseen(weights, &seen).unwrap().value() < unseen(flat, &seen).unwrap().value());
 //! ```
 
-use crate::{rat_zero, Arrow, Bits, Counts, Diagram, Error, HiddenClass, Logistic, ModelClass, Rational, Result, Space};
+use crate::luck::clearest;
+use crate::sample::chunk_seed;
+use crate::{rat_f64, rat_zero, Arrow, Bits, Counts, Diagram, Error, HiddenClass, Logistic, ModelClass, Rational, Result, Space};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 
 /// Learn, and check that the result is about the same things.
@@ -100,6 +106,139 @@ pub fn unseen(learn: impl Fn(&Counts) -> Result<Arrow> + Sync, counts: &Counts) 
         Ok((Rational::new(n.into(), draws.into()), chance.recip()))
     };
     Ok(Bits::sum(cells.par_iter().map(term).collect::<Result<Vec<_>>>()?))
+}
+
+/// Where a model is off, and how often luck alone gives as much. See [`check`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    /// How far the model is from the draws, as in [`misfit`].
+    pub misfit: Bits,
+    /// How often a sample from the model itself is at least as far from what is learned
+    /// from it. This is an estimate.
+    pub luck: Rational,
+    /// The same for each point of the source with draws, in their order. The bits add up to
+    /// `misfit`.
+    pub cases: Vec<Place>,
+}
+
+/// One point of the source, in a [`Check`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The point.
+    pub label: String,
+    /// What it adds to the misfit.
+    pub bits: Bits,
+    /// How often luck alone gives at least that, here.
+    pub luck: Rational,
+}
+
+impl Check {
+    /// The places where the model fails by more than luck, the clearest first. If the model is
+    /// right, there is one at most about `miss` of the time, however many places there are
+    /// (Holm).
+    ///
+    /// With too few samples it can never find any: no chance is below one over `samples + 1`,
+    /// and for 8 places and a `miss` of 1/20, one of them needs 1/160.
+    pub fn fails(&self, miss: &Rational) -> Vec<&Place> {
+        clearest(self.cases.iter().map(|c| (&c.luck, c)).collect(), miss)
+    }
+
+    /// The misfit as plain text, with the places that add most to it first.
+    pub fn describe(&self) -> String {
+        let mut out = format!("{} from the sample, luck {:.4}\n", self.misfit, rat_f64(&self.luck));
+        let mut cases: Vec<&Place> = self.cases.iter().collect();
+        cases.sort_by(|a, b| b.bits.value().total_cmp(&a.bits.value()));
+        for c in cases {
+            out += &format!("  {}, luck {:.4}: {}\n", c.bits, rat_f64(&c.luck), c.label);
+        }
+        out
+    }
+}
+
+/// Where a model fails, and whether that is more than luck.
+///
+/// This learns from the counts, draws `samples` new ones of the same size from what was
+/// learned, and learns from each of those again. If the model were right, the misfit of the
+/// real counts would look like theirs.
+///
+/// **The chances are not exact**, unlike those of [`crate::Independence::luck`]: what was
+/// learned stands in for the truth, which nobody knows. In trials with weights, diagrams and
+/// hidden groups, a right model came out below 1/20 in 5 to 7 of 100 samples, and less often
+/// if there were only a few hundred draws of something rare. The draws have to be independent, and a model that was made up after
+/// looking at them passes too easily. That a model passes does not show that it is right.
+///
+/// The number of draws from each point of the source is kept. If the source is a single point,
+/// there is only one place. Move variables from the target to the source to see more.
+/// `learn` should give the likeliest arrow, or one close to it.
+pub fn check(learn: impl Fn(&Counts) -> Result<Arrow> + Sync, counts: &Counts, samples: usize, seed: u64) -> Result<Check> {
+    if samples == 0 {
+        return Err(Error::Malformed("it takes at least one sample".into()));
+    }
+    let (cells, draws) = cells(counts)?;
+    let arrow = learned(&learn, counts)?;
+    let totals: Vec<u64> = counts.rows().iter().map(|r| r.iter().sum()).collect();
+    let used: Vec<usize> = (0..totals.len()).filter(|&x| totals[x] > 0).collect();
+    let decimals = |a: &Arrow| -> Vec<Vec<f64>> { used.iter().map(|&x| a.at(x).iter().map(rat_f64).collect()).collect() };
+    // For each place, what it adds to the misfit.
+    let far = |rows: &[Vec<u64>], arrow: &[Vec<f64>]| -> Vec<f64> {
+        let place = |(&x, chances): (&usize, &Vec<f64>)| {
+            let term = |(&n, q): (&u64, &f64)| if n == 0 { 0.0 } else { n as f64 * (n as f64 / totals[x] as f64 / q).log2() };
+            rows[x].iter().zip(chances).map(term).sum::<f64>() / draws as f64
+        };
+        used.iter().zip(arrow).map(place).collect()
+    };
+    let chances = decimals(&arrow);
+    let seen = far(counts.rows(), &chances);
+    let again = |i: usize| -> Result<Vec<f64>> {
+        let g = &mut ChaCha8Rng::seed_from_u64(chunk_seed(seed, i));
+        let mut rows = vec![vec![0; counts.target().size()]; totals.len()];
+        used.iter().zip(&chances).for_each(|(&x, chances)| rows[x] = drawn(g, totals[x], chances));
+        let arrow = learned(&learn, &Counts::new(counts.source(), counts.target(), &rows)?)?;
+        Ok(far(&rows, &decimals(&arrow)))
+    };
+    let others: Vec<Vec<f64>> = (0..samples).into_par_iter().map(again).collect::<Result<_>>()?;
+    // Arrows can be rounded to millionths. Differences from that must not count.
+    let luck = |seen: f64, other: &dyn Fn(&Vec<f64>) -> f64| {
+        let as_far = others.iter().filter(|o| other(o) >= seen - 1e-9).count();
+        Rational::new((as_far + 1).into(), (samples + 1).into())
+    };
+    let bits = |x: usize| {
+        Bits::sum(cells.iter().filter(|c| c.0 == x).map(|&(_, y, n)| {
+            (Rational::new(n.into(), draws.into()), Rational::new(n.into(), totals[x].into()) / &arrow.at(x)[y])
+        }))
+    };
+    if cells.iter().any(|&(x, y, _)| arrow.at(x)[y] == rat_zero()) {
+        return Err(ruled_out());
+    }
+    let place = |(k, &x): (usize, &usize)| Place { label: counts.source().label(x), bits: bits(x), luck: luck(seen[k], &|o| o[k]) };
+    let cases: Vec<Place> = used.iter().enumerate().map(place).collect();
+    let misfit = cases.iter().fold(Bits::default(), |sum, c| sum.plus(&c.bits));
+    Ok(Check { misfit, luck: luck(seen.iter().sum(), &|o| o.iter().sum()), cases })
+}
+
+/// How often each thing comes in `n` draws. The time grows with how often it is not the
+/// likeliest one.
+fn drawn(g: &mut ChaCha8Rng, n: u64, chances: &[f64]) -> Vec<u64> {
+    let mut order: Vec<usize> = (0..chances.len()).collect();
+    order.sort_by(|&a, &b| chances[a].total_cmp(&chances[b]));
+    let last = order.pop().expect("a space has a point");
+    let (mut out, mut left, mut rest) = (vec![0; chances.len()], n, chances.iter().sum::<f64>());
+    for y in order {
+        // of those that are left, jump from one hit to the next
+        let miss = (1.0 - chances[y] / rest).ln();
+        let mut at = 0u64;
+        while chances[y] > 0.0 {
+            at = at.saturating_add((g.random::<f64>().ln() / miss) as u64 + 1);
+            if at > left {
+                break;
+            }
+            out[y] += 1;
+        }
+        left -= out[y];
+        rest -= chances[y];
+    }
+    out[last] = left;
+    out
 }
 
 /// The draws with what they came from, as draws from one population.
@@ -217,6 +356,61 @@ mod tests {
     }
 
     #[test]
+    fn samples_have_the_right_chances() {
+        let g = &mut rng(82);
+        for chances in [vec![0.02, 0.9, 0.08], vec![0.5, 0.5, 0.0], vec![0.3, 0.3, 0.4], vec![1.0, 0.0, 0.0]] {
+            let (n, rounds) = (50u64, 20_000);
+            let (mut sum, mut squares) = ([0.0; 3], [0.0; 3]);
+            for _ in 0..rounds {
+                let out = drawn(g, n, &chances);
+                assert_eq!(out.iter().sum::<u64>(), n);
+                (0..3).for_each(|k| { sum[k] += out[k] as f64; squares[k] += (out[k] as f64).powi(2) });
+            }
+            for (k, p) in chances.iter().enumerate() {
+                let (mean, var) = (n as f64 * p, n as f64 * p * (1.0 - p));
+                let (m, v) = (sum[k] / rounds as f64, squares[k] / rounds as f64 - (sum[k] / rounds as f64).powi(2));
+                assert!((m - mean).abs() <= 5.0 * (var / rounds as f64).sqrt(), "{m} {mean}");
+                assert!((v - var).abs() <= 0.06 * var + 1e-9, "{v} {var}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_finds_where_a_model_fails() {
+        // the inputs add up, except in the last row
+        let from = two("a").times(&Space::numbered("b", 3).unwrap());
+        let counts = Counts::new(&from, &two("y"), &[vec![100, 300], vec![200, 200], vec![100, 300], vec![100, 300], vec![200, 200], vec![300, 100]]).unwrap();
+        let weights = |c: &Counts| Logistic::predict(c, 0.0);
+        let found = check(weights, &counts, 199, 1).unwrap();
+        assert_eq!(found, check(weights, &counts, 199, 1).unwrap());
+        assert_eq!(found.misfit, misfit(weights, &counts).unwrap());
+        assert_eq!(found.luck, r(1, 200));
+        assert!(!found.fails(&r(1, 20)).is_empty());
+        // a table can say everything, so nothing is off
+        let table = check(|c: &Counts| c.frequencies(), &counts, 99, 1).unwrap();
+        assert!(table.luck == r(1, 1) && table.fails(&r(1, 20)).is_empty() && table.misfit == Bits::default());
+        // the same if rounding is all there is
+        let one = Counts::new(&Space::numbered("x", 3).unwrap(), &two("y"), &[vec![5, 90], vec![31, 11], vec![7, 9]]).unwrap();
+        assert_eq!(check(weights, &one, 99, 1).unwrap().luck, r(1, 1));
+    }
+
+    /// Shuffling is exact, and with many draws both must say the same.
+    #[test]
+    fn a_check_agrees_with_shuffling() {
+        let (g, n) = (&mut rng(83), 999);
+        let class = ModelClass::new().with(&two("a"), &[]).unwrap().with(&two("b"), &["a"]).unwrap().with(&two("c"), &["b"]).unwrap();
+        let from = two("b").times(&two("a"));
+        for _ in 0..12 {
+            let rows: Vec<Vec<u64>> = (0..4).map(|x| (0..2).map(|_| 150 + 40 * (x / 2) + g.random_range(0..60)).collect()).collect();
+            let counts = Counts::new(&from, &two("c"), &rows).unwrap();
+            let p = rat_f64(&check(|c: &Counts| class.predict(c, &rat_zero()), &counts, n, 1).unwrap().luck);
+            let claim = crate::Independence { a: "c".into(), b: "a".into(), given: vec!["b".into()] };
+            let q = rat_f64(&claim.luck(&together(&counts).unwrap(), n, 2).unwrap());
+            assert!((p - q).abs() < 0.03 + 5.0 * (2.0 * q * (1.0 - q) / n as f64).sqrt(), "{p} {q}");
+        }
+    }
+
+    #[test]
     fn it_refuses_what_makes_no_sense() {
         let counts = |n: u64| Counts::drawn(&two("a"), &[n, 1]).unwrap();
         let shares = |c: &Counts| c.frequencies();
@@ -225,7 +419,8 @@ mod tests {
         assert!(unseen(shares, &counts(3)).is_err() && unseen(shares, &counts(0)).is_err());
         assert!(misfit(shares, &Counts::drawn(&two("a"), &[0, 0]).unwrap()).is_err());
         let sure = |c: &Counts| Arrow::state(c.target(), &[rat_int(1), rat_zero()]);
-        assert!(misfit(sure, &counts(3)).is_err());
+        assert!(misfit(sure, &counts(3)).is_err() && check(sure, &counts(3), 9, 1).is_err());
+        assert!(check(shares, &counts(3), 0, 1).is_err());
         let other = |_: &Counts| Arrow::uniform(&two("b"));
         assert!(misfit(other, &counts(3)).is_err() && unseen(other, &counts(3)).is_err());
         let class = ModelClass::new().with(&two("a"), &[]).unwrap();

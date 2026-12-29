@@ -98,33 +98,41 @@ Graduate Admissions" (Science, 1975).
 ### Any kind of model
 
 Whatever a model is made of, learning turns counts of draws from a source to a target into an
-arrow between the two. So **any function from `Counts` to an `Arrow` is a model here**, and two
-of the questions are answered once for all of them: `misfit` says how far it is from the draws
-it learned from, and `unseen` how well it does on a draw that was left out.
+arrow between the two. So **any function from `Counts` to an `Arrow` is a model here**, and the
+questions are answered once for all of them: `misfit` says how far it is from the draws it
+learned from, `check` where it fails and whether that is more than luck, and `unseen` how well
+it does on a draw that was left out.
 
 `cargo run --release --example side_by_side` predicts who was admitted, in bits per person:
 
-| | misfit | new person |
-|---|---|---|
-| a diagram: department only | 0.00347 | 0.82893 |
-| a diagram: sex and department | 0.00001 | 0.82740 |
-| logistic regression: sex + department | 0.00322 | 0.82901 |
-| 2 hidden groups | 0.03840 | 0.86301 |
-| 4 hidden groups | 0.00003 | 0.82733 |
-| a function of one's own: sex matters in A only | 0.00043 | 0.82622 |
+| | misfit | luck gives as much | new person |
+|---|---|---|---|
+| a diagram: department only | 0.00347 | 0.3% | 0.82893 |
+| a diagram: sex and department | 0.00001 | 58% | 0.82740 |
+| logistic regression: sex + department | 0.00322 | 0.3% | 0.82901 |
+| 2 hidden groups | 0.03840 | 0.3% | 0.86301 |
+| 4 hidden groups | 0.00003 | 53% | 0.82733 |
+| a function of one's own: sex matters in A only | 0.00043 | 76% | 0.82622 |
 
-Weights hardly help, because sex would have to shift the odds alike in every department.
+Three of them fail by more than luck. With 399 samples, 0.3% is the least that can be found.
+For the weights, `check` says where: most of the misfit comes from the women who applied to
+department A, and the men there are off too. Weights need sex to shift the odds alike in every
+department, and that is where it does not.
+
 The last model takes a few lines, and was made up after looking at the table, which flatters
 it. The differences between the best ones are small, and could be luck.
 
 ```rust
 let weights = |counts: &Counts| Logistic::predict(counts, 0.0);
+println!("{}", iprob::check(weights, &seen, 399, 1)?.describe());
 println!("{}", iprob::unseen(weights, &seen)?);
 ```
 
-For diagrams, this gives exactly what `ModelClass::unseen` does, but that is faster. `gap` also
-says where a diagram fails and `test` whether that is luck. A general function has no parts to
-ask about.
+- **`check` is not exact.** It draws new samples from what was learned, learns from each again,
+  and compares. In trials, a right model came out below 5% in 5 to 7 of 100 samples. For
+  diagrams, `test` shuffles instead and keeps its promise exactly.
+- That a model passes does not show that it is right. With few draws, most models do.
+- For diagrams, `gap` also names the missing link, and `ModelClass::unseen` is faster.
 
 ## What can be measured, and what can be told apart
 
@@ -690,7 +698,8 @@ For the admissions, hidden groups only catch up once they can say everything tha
   distance above 0 does not show that the class fails. It is not split into parts either.
 - `unseen` searches again for each different draw that it leaves out. With too few starts it
   can be off, so try another seed.
-- Whether a gap is more than luck is not tested here. Shuffling needs to know who is alike.
+- Shuffling cannot say whether a gap is more than luck here, as it needs to know who is alike.
+  `check` can, but not exactly.
 
 Learning uses decimals, unlike the rest, and the model it returns is rounded to
 fractions of about a millionth. The score is that of the rounded model.

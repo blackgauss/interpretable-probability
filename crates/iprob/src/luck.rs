@@ -117,6 +117,15 @@ impl Independence {
     }
 }
 
+/// Those of several tested things whose chance is small enough, the clearest first, so that
+/// anything true is among them at most `miss` of the time (Holm).
+pub(crate) fn clearest<'a, T>(mut tested: Vec<(&Rational, &'a T)>, miss: &Rational) -> Vec<&'a T> {
+    tested.sort_by(|a, b| a.0.cmp(b.0));
+    let n = tested.len();
+    let clear = |(k, (chance, _)): &(usize, (&Rational, &'a T))| *chance * rat_int((n - k) as i64) <= *miss;
+    tested.into_iter().enumerate().take_while(clear).map(|(_, (_, thing))| thing).collect()
+}
+
 /// What [`ModelClass::test`] finds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Test {
@@ -159,12 +168,8 @@ impl Test {
     ///
     /// The rest is not shown to be true.
     pub fn ruled_out(&self, miss: &Rational) -> Vec<&Assumption> {
-        let mut tested: Vec<(&Rational, &Assumption)> =
-            self.chances.iter().zip(self.gap.parts()).filter_map(|(c, part)| c.as_ref().map(|c| (c, part))).collect();
-        tested.sort_by(|a, b| a.0.cmp(b.0));
-        let n = tested.len();
-        let clear = |(k, (chance, _)): &(usize, (&Rational, &Assumption))| *chance * rat_int((n - k) as i64) <= *miss;
-        tested.into_iter().enumerate().take_while(clear).map(|(_, (_, part))| part).collect()
+        let tested = self.chances.iter().zip(self.gap.parts());
+        clearest(tested.filter_map(|(c, part)| c.as_ref().map(|c| (c, part))).collect(), miss)
     }
 
     /// The parts of the gap as plain text, with the chance of each.

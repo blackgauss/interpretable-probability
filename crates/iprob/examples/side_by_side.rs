@@ -4,7 +4,7 @@
 //! cargo run --release --example side_by_side
 //! ```
 
-use iprob::{misfit, rat_int, unseen, Arrow, Counts, HiddenClass, Logistic, ModelClass, Rational, Result, Space};
+use iprob::{check, rat_f64, rat_int, unseen, Arrow, Counts, HiddenClass, Logistic, ModelClass, Rational, Result, Space};
 
 fn main() -> Result<()> {
     // Who was admitted, from the example `berkeley`, given sex and department.
@@ -43,14 +43,18 @@ fn main() -> Result<()> {
         ("diagram: department only", Box::new(|c| by_department.predict(c, &half))),
         ("diagram: sex and department", Box::new(|c| by_both.predict(c, &half))),
         ("weights: sex + department", Box::new(|c| Logistic::predict(c, 0.0))),
-        ("2 hidden groups", Box::new(|c| two.predict(c, &half, 10, 1))),
-        ("4 hidden groups", Box::new(|c| four.predict(c, &half, 10, 1))),
+        ("2 hidden groups", Box::new(|c| two.predict(c, &half, 5, 1))),
+        ("4 hidden groups", Box::new(|c| four.predict(c, &half, 5, 1))),
         ("own: sex matters in A only", Box::new(one_exception)),
     ];
-    println!("{:<28}  {:>8}  {:>10}", "", "misfit", "new person");
+    println!("{:<28}  {:>8}  {:>6}  {:>10}", "", "misfit", "luck", "new person");
     for (name, learn) in &models {
-        println!("{name:<28}  {:>8.5}  {:>10.5}", misfit(learn, &seen)?.value(), unseen(learn, &seen)?.value());
+        let found = check(learn, &seen, 399, 1)?;
+        println!("{name:<28}  {:>8.5}  {:>6.3}  {:>10.5}", found.misfit.value(), rat_f64(&found.luck), unseen(learn, &seen)?.value());
     }
     println!("\nThe last one was made up after looking at the table, which flatters it.");
+
+    println!("\nWhere the weights fail, and how often luck gives as much:\n");
+    print!("{}", check(&models[2].1, &seen, 399, 1)?.describe());
     Ok(())
 }

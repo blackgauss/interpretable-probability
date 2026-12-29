@@ -94,7 +94,7 @@ pub use gauss::{Gauss, GaussComparison, GaussInverse};
 pub use given::{given, Given, View};
 pub use hidden::{AtMost, HiddenClass, Learned, Meaning};
 pub use information::Information;
-pub use learner::{misfit, unseen};
+pub use learner::{check, misfit, unseen, Check, Place};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use luck::Test;
 pub use mixed::{Mixed, Moments, Part};
