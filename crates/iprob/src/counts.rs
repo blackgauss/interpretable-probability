@@ -7,7 +7,9 @@
 //! An [`Interval`] comes from a procedure with a promise. `miss` is how often you
 //! accept being wrong: with `miss` 1/20, whatever the truth, at least 19 samples
 //! in 20 give an interval that holds it. That is a promise about the procedure,
-//! made before the data are seen; it is not a probability about one interval.
+//! made before the data are seen; it is not a probability about one interval. And it
+//! covers the luck of the draw only: if the chances themselves change, as from one week
+//! to the next, an interval for the first week need not hold those of the second.
 //!
 //! ```rust
 //! use iprob::{fisher, proportion, Counts, Rational, Space};
@@ -314,6 +316,10 @@ fn least(weights: &[Rational], limits: &[Interval]) -> Rational {
 /// [`crate::Diagram::adjustment`] on the right diagram, the interval misses the
 /// true effect at most `miss` of the time. A group in which nobody had some
 /// treatment widens it, as that says nothing about them.
+///
+/// The number of groups matters little: luck in one group makes up for luck in another.
+/// The interval is about the population that was drawn from. If chances change with
+/// time, it does not say what they will be later.
 pub fn adjusted_effect(
     counts: &Counts,
     treatment: &str,
@@ -350,18 +356,162 @@ pub fn adjusted_effect(
     // Share the misses among everything that has to be right at once. A treatment
     // whose outcomes all weigh the same needs no chances.
     let matters = effect.iter().filter(|w| w.iter().any(|v| *v != w[0])).count();
-    let tail = miss / rat_int((ways(gs) + gs * matters * ways(ys)).max(3) as i64);
+    // Half of the misses go to this, and half to `summed`, which looks at the groups
+    // together. The effect is in both ranges.
+    let half = miss / rat_int(2);
+    let tail = &half / rat_int((ways(gs) + gs * matters * ways(ys)).max(3) as i64);
     let groups: Vec<u64> = table.chunks(xs).map(|rows| rows.iter().flatten().sum()).collect();
     let groups = limits(&groups, &tail);
     let rows: Vec<Vec<Interval>> = table.iter().map(|row| limits(row, &tail)).collect();
+    let signed = |sign: i64| -> Vec<Vec<Rational>> {
+        effect.iter().map(|w| w.iter().map(|v| v * rat_int(sign)).collect()).collect()
+    };
     let low = |sign: i64| {
-        let weights: Vec<Vec<Rational>> =
-            effect.iter().map(|w| w.iter().map(|v| v * rat_int(sign)).collect()).collect();
+        let weights = signed(sign);
         let inside: Vec<Rational> =
             rows.chunks(xs).map(|rows| rows.iter().zip(&weights).map(|(l, w)| least(w, l)).sum()).collect();
         least(&inside, &groups)
     };
-    Ok(Interval { low: low(1), high: -low(-1) })
+    let one_by_one = Interval { low: low(1), high: -low(-1) };
+    let side = half / rat_int(2);
+    let above = |sign: i64| summed(&table, &signed(sign), &rows, &side);
+    let (Some(high), Some(low)) = (above(1), above(-1)) else { return Ok(one_by_one) };
+    let both = Interval { low: (-low).max(one_by_one.low.clone()), high: high.min(one_by_one.high.clone()) };
+    // apart only if one of them missed, which is counted
+    Ok(if both.low <= both.high { both } else { one_by_one })
+}
+
+/// An upper limit for `sum of p(g) p(y | x, g) weights[x][y]`, too low at most `miss` of
+/// the time as long as all chances are inside `limits`. `table` has a row for each group
+/// `g` and treatment `x`. `None` without any draws.
+///
+/// Limits for each chance on its own would all have to fail in the same direction for
+/// the sum to be as far off as they allow. This looks at the sum itself, where luck in
+/// one group makes up for luck in another. Take a draw that counts `a[y]` if it comes out
+/// as `y`, and any `s` with all `s a[y] < 1`. Then `1 - s a[y]` is `1 - s A` on average,
+/// for `A` the average of `a[y]`, and that is at most `exp(-s A)`. So the product of
+/// `(1 - s a[y]) exp(s A)` over all draws is at most 1 on average, whatever the chances
+/// are, and more than `1 / miss` at most `miss` of the time (Markov). Otherwise
+///
+/// ```text
+/// s (sum of A)  <=  sum of -log(1 - s a[y])  +  log(1 / miss)
+/// ```
+///
+/// No sample size is assumed. `s` may not depend on the outcomes, so a list of them is
+/// tried and they share the misses.
+fn summed(table: &[Vec<u64>], weights: &[Vec<Rational>], limits: &[Vec<Interval>], miss: &Rational) -> Option<Rational> {
+    /// Enough halvings of `s` for any sample that is allowed.
+    const STEPS: i64 = 40;
+    let xs = weights.len();
+    let sizes: Vec<u64> = table.iter().map(|row| row.iter().sum()).collect();
+    let groups: Vec<u64> = sizes.chunks(xs).map(|n| n.iter().sum()).collect();
+    let all: u64 = groups.iter().sum();
+    if all == 0 {
+        return None;
+    }
+    let ends: Vec<(&Rational, &Rational)> =
+        weights.iter().map(|w| (w.iter().min().expect("outcomes"), w.iter().max().expect("outcomes"))).collect();
+    // Try s = 1 / (2 most), then half of that and so on, until it gets worse. The j-th
+    // one gets 1 / (j (j + 1)) of the misses, which add up to less than all.
+    let search = |most: &Rational, value: &dyn Fn(&Rational, Rational) -> Rational, miss: Rational| {
+        let mut best: Option<Rational> = None;
+        for j in 1..=STEPS {
+            let s = Rational::new(1.into(), BigInt::from(1) << j as usize) / most;
+            let now = value(&s, log(&(rat_int(j * (j + 1)) / &miss)));
+            match &best {
+                Some(b) if now >= *b => break,
+                _ => best = Some(now),
+            }
+        }
+        best.expect("at least one")
+    };
+
+    // First the groups as they were drawn: given how many of each group had each
+    // treatment, only the outcomes are luck. A draw counts its weight, times the share of
+    // its group, over the number of draws like it.
+    let mut fixed = rat_zero();
+    let mut draws: Vec<Vec<(Rational, Rational, &Vec<u64>)>> = vec![vec![]; xs];
+    for (c, row) in table.iter().enumerate() {
+        let (share, x) = (ratio(groups[c / xs], all), c % xs);
+        if ends[x].0 == ends[x].1 || sizes[c] == 0 {
+            fixed += share * ends[x].1; // certain, or nothing is known
+        } else {
+            draws[x].push((&share / ratio(sizes[c], 1), share, row));
+        }
+    }
+    let reach = |x: usize| Some(draws[x].iter().map(|d| &d.0).max()? * (ends[x].1 - ends[x].0));
+    if let Some(most) = (0..xs).filter_map(reach).max() {
+        // Counting from the least weight is best if that is what nearly always happens,
+        // from the largest one likewise, and from the middle if it is in between. The
+        // three ways for each treatment share the misses, too.
+        let choices = draws.iter().filter(|d| !d.is_empty()).fold(1, |n, _| n * 3);
+        let value = |s: &Rational, spare: Rational| {
+            let from = |x: usize, k: i64| -> Rational {
+                let start = ends[x].0 + (ends[x].1 - ends[x].0) * ratio(k as u64, 2);
+                let cell = |(each, share, row): &(Rational, Rational, &Vec<u64>)| {
+                    let seen = row.iter().zip(&weights[x]).filter(|(&n, _)| n > 0);
+                    let logs = seen.map(|(&n, w)| log(&(rat_one() / (rat_one() - s * each * (w - &start)))) * ratio(n, 1));
+                    share * &start + logs.sum::<Rational>() / s
+                };
+                draws[x].iter().map(cell).sum()
+            };
+            let best = (0..xs).map(|x| (0..3).map(|k| from(x, k)).min().expect("three"));
+            best.sum::<Rational>() + spare / s
+        };
+        fixed += search(&most, &value, miss * ratio(9, 10) / rat_int(choices));
+    }
+
+    // Then the sizes of the groups. Each draw counts the effect in its group, which is
+    // only known to be inside its limits; but that matters little, as it only comes in
+    // with how far the groups are from each other.
+    let width: Rational = ends.iter().map(|e| e.1 - e.0).sum();
+    if groups.len() > 1 && width > rat_zero() {
+        const CENTRES: u64 = 9;
+        let bottom: Rational = ends.iter().map(|e| e.0).sum();
+        let negative: Vec<Vec<Rational>> = weights.iter().map(|w| w.iter().map(|v| -v).collect()).collect();
+        let edge = |rows: &[Vec<Interval>], w: &[Vec<Rational>]| rows.iter().zip(w).map(|(l, w)| least(w, l)).sum::<Rational>();
+        let effects: Vec<[Rational; 2]> =
+            limits.chunks(xs).map(|rows| [edge(rows, weights), -edge(rows, &negative)]).collect();
+        let value = |s: &Rational, spare: Rational| {
+            let from = |k: u64| -> Rational {
+                let centre = &bottom + &width * ratio(k, CENTRES - 1);
+                // this curves upwards, so it is largest at an end
+                let excess = |e: &Rational| log(&(rat_one() / (rat_one() - s * (e - &centre)))) / s + &centre - e;
+                let group = |(n, e): (&u64, &[Rational; 2])| ratio(*n, all) * excess(&e[0]).max(excess(&e[1]));
+                groups.iter().zip(&effects).filter(|(n, _)| **n > 0).map(group).sum()
+            };
+            (0..CENTRES).map(from).min().expect("some") + spare / (s * ratio(all, 1))
+        };
+        fixed += search(&width, &value, miss / rat_int(10 * CENTRES as i64));
+    }
+    let fine = rat_int(1_000_000_000);
+    Some((fixed * &fine).ceil() / fine)
+}
+
+/// The natural logarithm of `x` > 0, or a little more: less than 1e-25 for any `x` with
+/// under a million digits.
+fn log(x: &Rational) -> Rational {
+    const BITS: usize = 128;
+    static TWO: std::sync::OnceLock<BigInt> = std::sync::OnceLock::new();
+    // For x = a / b and u = (a - b) / (a + b), log x = 2 (u + u^3 / 3 + u^5 / 5 + ...).
+    // With |u| at most 1/3, each step is off by at most a few units in the last place,
+    // and what is left out after 50 terms is less than one.
+    let series = |a: &BigInt, b: &BigInt| -> BigInt {
+        let u: BigInt = ((a - b) << BITS) / (a + b);
+        let square: BigInt = (&u * &u) >> BITS;
+        let (mut power, mut sum) = (u.clone(), u);
+        for k in 1..50 {
+            power = (&power * &square) >> BITS;
+            sum += &power / (2 * k + 1);
+        }
+        sum * 2
+    };
+    // x = 2^twos rest, with the rest between 1/2 and 2
+    let twos = x.numer().bits() as i64 - x.denom().bits() as i64;
+    let rest = series(&(x.numer() << (-twos).max(0) as usize), &(x.denom() << twos.max(0) as usize));
+    let two = TWO.get_or_init(|| series(&2.into(), &1.into()));
+    let sum = rest + two * twos + (BigInt::from(1 + twos.abs()) << 20);
+    Rational::new(sum, BigInt::from(1) << BITS)
 }
 
 /// The effects that a sample does not rule out when treatment and outcome may share
@@ -446,6 +596,120 @@ mod tests {
                     assert!(held >= rat_one() - &miss, "n = {n}, p = {p}: {held}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn logarithms_are_a_little_too_large_at_most() {
+        let tiny = Rational::new(1.into(), BigInt::from(10).pow(25));
+        let known = |digits: &str| Rational::new(digits.parse().unwrap(), BigInt::from(10).pow(35));
+        let last = known("1");
+        for (x, digits) in [
+            (r(2, 1), "69314718055994530941723212145817656"),
+            (r(10, 1), "230258509299404568401799145468436420"),
+            (r(1, 3), "-109861228866810969139524523692252570"),
+            (r(1001, 1000), "99950033308353316680939892"),
+        ] {
+            let (low, high) = if digits.len() < 30 { (rat_zero(), r(1, 1000)) } else { (known(digits) - &last, known(digits) + &last) };
+            let got = log(&x);
+            assert!(low <= got && got <= high + &tiny, "{x}: {got}");
+            assert!((rat_f64(&got) - rat_f64(&x).ln()).abs() < 1e-15 * 4.0);
+        }
+        let g = &mut rng(33);
+        for _ in 0..200 {
+            let (a, b) = (r(g.random_range(1..1 << 40), g.random_range(1..1 << 40)), r(g.random_range(1..99), 7));
+            // log a + log b = log (a b), so none of these is ever too small by much
+            let gap = log(&a) + log(&b) - log(&(&a * &b));
+            assert!(crate::rat_abs(&gap) < tiny);
+            let around = log(&a) + log(&(rat_one() / &a));
+            assert!(rat_zero() <= around && around < tiny);
+        }
+    }
+
+    /// The promise of the limit for a whole sum, on its own and added up over every
+    /// possible sample. It is only tested where chances are not certain to be in reach.
+    #[test]
+    fn limits_for_a_sum_hold_as_often_as_promised() {
+        fn samples(cells: usize, n: u64) -> Vec<Vec<u64>> {
+            if cells == 1 {
+                return vec![vec![n]];
+            }
+            let with = |c| samples(cells - 1, n - c).into_iter().map(move |s| [vec![c], s].concat());
+            (0..=n).flat_map(with).collect()
+        }
+        let open = vec![vec![Interval { low: rat_zero(), high: rat_one() }; 2]; 2];
+        let (mut worst, mut cuts) = (rat_one(), 0);
+        for miss in [r(1, 2), r(9, 10)] {
+            // two groups with one treatment, and one group with two of them
+            for (gs, weights) in [(2, vec![vec![r(0, 1), r(1, 1)]]), (1, vec![vec![r(0, 1), r(1, 1)], vec![r(1, 1), r(0, 1)]])] {
+                let xs = weights.len();
+                // a limit depends on the sample only, not on the truth
+                let all: Vec<(Vec<u64>, Rational)> = samples(4, 14)
+                    .into_iter()
+                    .map(|s| {
+                        let rows: Vec<Vec<u64>> = s.chunks(2).map(<[u64]>::to_vec).collect();
+                        let limit = summed(&rows, &weights, &open, &miss).unwrap();
+                        (s, limit)
+                    })
+                    .collect();
+                cuts += all.iter().filter(|(_, limit)| *limit < rat_int(xs as i64)).count();
+                for p in [[1, 9, 2, 8], [5, 5, 9, 1], [1, 1, 17, 1], [10, 0, 5, 5], [19, 1, 19, 1]] {
+                    let p: Vec<Rational> = p.iter().map(|&v| r(v, p.iter().sum())).collect();
+                    let within = |c: usize| &p[2 * c + 1] / (&p[2 * c] + &p[2 * c + 1]);
+                    let truth: Rational = match gs {
+                        2 => &p[1] + &p[3],
+                        _ => within(0) + rat_one() - within(1),
+                    };
+                    let mut held = rat_zero();
+                    for (s, limit) in &all {
+                        if truth <= *limit {
+                            let f = |n: u64| (1..=n).map(|k| ratio(k, 1)).product::<Rational>();
+                            held += s.iter().zip(&p).fold(f(14), |c, (&k, p)| (0..k).fold(c, |c, _| c * p) / f(k));
+                        }
+                    }
+                    assert!(held >= rat_one() - &miss, "{p:?} {held}");
+                    worst = worst.min(held);
+                }
+            }
+        }
+        assert!(cuts > 100, "{cuts} limits say something");
+        assert!(worst < rat_one(), "it never misses, so this tested nothing");
+    }
+
+    /// Many groups with rare outcomes, drawn at random: the ranges hold, and are within
+    /// a few times of what a large sample would give at best.
+    #[test]
+    fn many_groups_do_not_make_the_range_useless() {
+        let g = &mut rng(34);
+        let space = Space::numbered("g", 25).unwrap()
+            .times(&Space::numbered("x", 2).unwrap()).times(&Space::numbered("y", 2).unwrap());
+        for _ in 0..10 {
+            let (mut counts, mut sizes, mut effects, mut spread) = (vec![], vec![], vec![], vec![]);
+            for _ in 0..25 {
+                let share = g.random_range(1.0..30.0);
+                let p = [g.random_range(0.001..0.02), g.random_range(0.001..0.02)];
+                let mut size = 0.0;
+                let mut noise = 0.0;
+                for p in p {
+                    // a normal draw is close enough to a count of hundreds
+                    let n = (share * 1500.0 * g.random_range(0.5..1.5f64)).round();
+                    let luck: f64 = (0..12).map(|_| g.random_range(0.0..1.0)).sum::<f64>() - 6.0;
+                    let hits = (n * p + luck * (n * p * (1.0 - p)).sqrt()).round().max(0.0);
+                    counts.extend([n as u64 - hits as u64, hits as u64]);
+                    size += n;
+                    noise += p * (1.0 - p) / n;
+                }
+                sizes.push(size);
+                effects.push(p[1] - p[0]);
+                spread.push(noise);
+            }
+            let all: f64 = sizes.iter().sum();
+            let truth: f64 = sizes.iter().zip(&effects).map(|(n, e)| n / all * e).sum();
+            let usual = 1.96 * sizes.iter().zip(&spread).map(|(n, v)| (n / all).powi(2) * v).sum::<f64>().sqrt();
+            let i = adjusted_effect(&Counts::drawn(&space, &counts).unwrap(), "x", "y", &["g"], &difference(), &r(1, 20)).unwrap();
+            let (low, high) = (rat_f64(&i.low), rat_f64(&i.high));
+            assert!(low <= truth && truth <= high);
+            assert!(high - low < 3.0 * 2.0 * usual, "{low} to {high}, usually {usual} each way");
         }
     }
 
@@ -535,25 +799,39 @@ mod tests {
         };
         let g = &mut rng(31);
         let miss = r(9, 10);
-        for _ in 0..4 {
-            let (world, truth) = world(g);
+        let worlds: Vec<(Diagram, Rational)> = (0..4).map(|_| world(g)).collect();
+        // a range depends on the sample only, not on the world
+        let space = worlds[0].0.joint(&["u", "x", "y"]).unwrap().target().clone();
+        let adjusted: Vec<(Vec<u64>, Interval)> = samples(8, 5)
+            .into_iter()
+            .map(|s| {
+                let counts = Counts::drawn(&space, &s).unwrap();
+                let range = adjusted_effect(&counts, "x", "y", &["u"], &difference(), &miss).unwrap();
+                (s, range)
+            })
+            .collect();
+        let arms = worlds[0].0.conditional(&["z"], &["x", "y"]).unwrap().arrow;
+        let all = samples(4, 3);
+        let bounded: Vec<(&Vec<u64>, &Vec<u64>, Bounds)> = all
+            .iter()
+            .flat_map(|s| all.iter().map(move |t| (s, t)))
+            .map(|(s, t)| {
+                let counts = Counts::new(arms.source(), arms.target(), &[s.clone(), t.clone()]).unwrap();
+                (s, t, effect_bounds(&counts, &difference(), &miss).unwrap())
+            })
+            .collect();
+        for (world, truth) in &worlds {
             let data = world.joint(&["u", "x", "y"]).unwrap();
-            let held: Rational = samples(8, 5)
-                .iter()
-                .filter(|s| {
-                    let counts = Counts::drawn(data.target(), s).unwrap();
-                    adjusted_effect(&counts, "x", "y", &["u"], &difference(), &miss).unwrap().holds(&truth)
-                })
-                .map(|s| chance(data.at(0), s))
-                .sum();
+            assert_eq!(*data.target(), space);
+            let held: Rational =
+                adjusted.iter().filter(|(_, i)| i.holds(truth)).map(|(s, _)| chance(data.at(0), s)).sum();
             assert!(held >= rat_one() - &miss);
 
             let data = world.conditional(&["z"], &["x", "y"]).unwrap().arrow;
-            let all = samples(4, 3);
+            assert_eq!((data.source(), data.target()), (arms.source(), arms.target()));
             let mut held = rat_zero();
-            for (s, t) in all.iter().flat_map(|s| all.iter().map(move |t| (s, t))) {
-                let counts = Counts::new(data.source(), data.target(), &[s.clone(), t.clone()]).unwrap();
-                if let Bounds::Between { low, high, .. } = effect_bounds(&counts, &difference(), &miss).unwrap() {
+            for (s, t, range) in &bounded {
+                if let Bounds::Between { low, high, .. } = range {
                     if low <= truth && truth <= high {
                         held += chance(data.at(0), s) * chance(data.at(1), t);
                     }

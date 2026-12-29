@@ -207,16 +207,24 @@ In `cargo run --release --example how_sure`, the drug from above gains 15 points
 
 | patients | severity recorded | only a lottery |
 |---|---|---|
-| 1,600 | +2.7 to +26.1 | -41.9 to +36.2 |
-| 16,000 | +11.3 to +18.6 | -35.8 to +29.9 |
+| 1,600 | +1.6 to +27.0 | -41.9 to +36.2 |
+| 16,000 | +11.0 to +18.9 | -35.8 to +29.9 |
 | 1,600,000 | +14.6 to +15.4 | -33.3 to +27.3 |
 
 More patients close the first range, but not the second. What is missing there is
 not patients, but knowing how severe the cases were.
 
-The causal ranges are cautious: they share the allowed misses among all the chances
-involved, so they are wider than they need to be. All of this needs independent
-draws, and the causal ranges need the right diagram, which no data can check.
+**A range is about the time and place that the sample comes from.** It covers the luck of
+the draw and nothing else. If the chances themselves change from week to week, a range
+from this week can easily miss next week's, and more data makes that more likely, not
+less, because the range gets narrower. All of this also needs independent draws, and the
+causal ranges need the right diagram, which no data can check.
+
+The causal ranges are cautious, as their promise holds for any sample size. In
+`adjusted_effect`, luck in one group makes up for luck in another, so that many groups
+do little harm: with 25 groups and rare outcomes, the tests ask for less than 3 times the
+width of the usual formula, which is only right for large samples. `effect_bounds` still
+guards each chance on its own, and is wider than it needs to be.
 
 ## Classes of models
 
