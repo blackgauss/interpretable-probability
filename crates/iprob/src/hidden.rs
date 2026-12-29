@@ -463,6 +463,20 @@ impl HiddenClass {
         Ok(Learned { model, score, ceiling, rounds, settled })
     }
 
+    /// A model learned from counts, as [`ModelClass::learn_counts`] does: `extra` is added to
+    /// how often each entry of each arrow was used, so with more than 0 nothing is held to be
+    /// impossible. The search is that of [`HiddenClass::learn`].
+    pub fn learn_counts(&self, counts: &Counts, extra: &Rational, tries: usize, seed: u64) -> Result<Diagram> {
+        if *extra < rat_zero() {
+            return Err(Error::Malformed("the extra counts must not be negative".into()));
+        }
+        let cases = self.counted(counts)?;
+        if *extra == rat_zero() {
+            return Ok(self.learn_from(&cases, tries, seed)?.model);
+        }
+        self.rounded(&self.climb(&cases, rat_f64(extra), tries, seed)?.0, 1)
+    }
+
     /// How far this class is from a distribution **at most**: a near model, found by the
     /// search of [`HiddenClass::learn`], and its exact distance. Variables that the class
     /// does not have are left out.

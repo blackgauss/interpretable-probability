@@ -158,6 +158,11 @@ impl Logistic {
     /// The whole table, if all inputs are choices, in fractions of about a millionth.
     /// Its rows can go into a [`crate::Diagram`].
     pub fn arrow(&self) -> Result<Arrow> {
+        self.table(0)
+    }
+
+    /// The table, with no chance below `least` millionths.
+    pub(crate) fn table(&self, least: i64) -> Result<Arrow> {
         let space = self.inputs.iter().try_fold(Space::unit(), |all, input| match input {
             Input::Choice(s) if all.size().saturating_mul(s.size()) <= MAX_ENTRIES => Ok(all.times(s)),
             Input::Choice(_) => Err(Error::Malformed("the table would be too large".into())),
@@ -168,7 +173,7 @@ impl Logistic {
         }
         let row = |i: usize| {
             let case: Vec<f64> = space.split(i).into_iter().map(|x| x as f64).collect();
-            Ok(millionths(&self.chances(&case)?, 0))
+            Ok(millionths(&self.chances(&case)?, least))
         };
         Arrow::new(&space, &self.outcome, &(0..space.size()).map(row).collect::<Result<Vec<_>>>()?)
     }

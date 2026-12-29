@@ -95,6 +95,37 @@ This describes the table. It does not show why people chose the departments they
 that anyone was treated fairly. The data are from Bickel, Hammel and O'Connell, "Sex Bias in
 Graduate Admissions" (Science, 1975).
 
+### Any kind of model
+
+Whatever a model is made of, learning turns counts of draws from a source to a target into an
+arrow between the two. So **any function from `Counts` to an `Arrow` is a model here**, and two
+of the questions are answered once for all of them: `misfit` says how far it is from the draws
+it learned from, and `unseen` how well it does on a draw that was left out.
+
+`cargo run --release --example side_by_side` predicts who was admitted, in bits per person:
+
+| | misfit | new person |
+|---|---|---|
+| a diagram: department only | 0.00347 | 0.82893 |
+| a diagram: sex and department | 0.00001 | 0.82740 |
+| logistic regression: sex + department | 0.00322 | 0.82901 |
+| 2 hidden groups | 0.03840 | 0.86301 |
+| 4 hidden groups | 0.00003 | 0.82733 |
+| a function of one's own: sex matters in A only | 0.00043 | 0.82622 |
+
+Weights hardly help, because sex would have to shift the odds alike in every department.
+The last model takes a few lines, and was made up after looking at the table, which flatters
+it. The differences between the best ones are small, and could be luck.
+
+```rust
+let weights = |counts: &Counts| Logistic::predict(counts, 0.0);
+println!("{}", iprob::unseen(weights, &seen)?);
+```
+
+For diagrams, this gives exactly what `ModelClass::unseen` does, but that is faster. `gap` also
+says where a diagram fails and `test` whether that is luck. A general function has no parts to
+ask about.
+
 ## What can be measured, and what can be told apart
 
 Two things about a space need no chances at all.
