@@ -12,7 +12,8 @@
 //!   reports each estimate **with its standard error**.
 //!
 //! [`arrow`] puts this in one picture: spaces, and Markov kernels as arrows
-//! between them, which compose, run side by side and invert. [`decide`] builds
+//! between them, which compose, run side by side and invert. [`mod@given`] is conditional
+//! expectation given any arrow out of a space. [`decide`] builds
 //! hypothesis tests, sufficient statistics and the comparison of experiments out
 //! of those arrows, and [`causal`] keeps a diagram of them that can be edited, to
 //! ask what would happen if. [`classes`] looks at all models of one shape at once.
@@ -46,6 +47,7 @@ pub mod counts;
 pub mod decide;
 pub mod explain;
 pub mod gauss;
+pub mod given;
 pub mod hidden;
 mod linear;
 pub mod logistic;
@@ -63,6 +65,7 @@ pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};
 pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
 pub use gauss::{Gauss, GaussComparison, GaussInverse};
+pub use given::{given, Given};
 pub use hidden::{HiddenClass, Learned, Meaning};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use mixed::{Mixed, Moments, Part};
@@ -502,7 +505,7 @@ pub fn covariance(mu: &Measure, xs: &[Vec<Rational>]) -> Result<Vec<Vec<Rational
 
 /// E[f | G]: the conditional expectation as the orthogonal projection of `f`
 /// onto the G-measurable functions — a vector constant on each atom of `G`.
-/// An atom of zero mass gets 0.
+/// An atom of zero mass gets 0. [`given()`] is the general form, for any view of the space.
 pub fn conditional_expectation(
     mu: &Measure,
     f: &[Rational],

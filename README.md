@@ -69,6 +69,29 @@ an arrow may hold at most a million numbers. Of continuous distributions, only t
 normal ones and mixtures of them are here, below, and games are not here yet. All
 the trained models have been connected to the picture.
 
+## Seeing less
+
+A *view* is any arrow out of a space: one that merges points, forgets a factor, or
+measures with noise. `given(&state, &view, &f)` is the conditional expectation of `f`
+given that view, as a function on what the view shows.
+
+| the view | the answer |
+|---|---|
+| nothing | the plain mean |
+| a function | the mean in each group |
+| an experiment | the posterior mean |
+| everything | `f` itself |
+
+It is the best guess at `f` in mean square that uses only the view. `explained` and
+`left_over` split the variance of `f` into what the view accounts for and what it cannot,
+and `through` looks at one view through another. A regression line is a further step of
+the same kind: the line nearest to `y` is also the line nearest to the conditional mean
+of `y`, which is tested.
+
+In `cargo run --example coarser_view`, a forecast that knows only the site is exactly
+right for every site, and wrong for every device. Whether a forecast is right depends on
+the view it is judged from.
+
 ## Drawings that commute
 
 Finite spaces and arrows form a category, and a `Sketch` is a drawing in it: objects,
