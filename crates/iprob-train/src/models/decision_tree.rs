@@ -1,0 +1,645 @@
+use std::str::FromStr;
+
+use iprob::{conditional_expectation, AtomSpace, Measure, Rational};
+use serde_json::{json, Value};
+
+use crate::{
+    rat_int, rat_one, rat_usize, rat_zero, rational_value, Data, Error, FitInput, MetricKind,
+    ModelFit, Params, Predict, Prediction, Result,
+};
+
+use super::Model;
+
+/// A regression tree whose leaves are conditional means of the training rows.
+pub struct DecisionTree;
+
+/// The fitted tree. The row indices in its leaves are used to form the
+/// [`AtomSpace`] during fitting and by the tests for conditional expectations.
+pub struct FittedTree {
+    root: Node,
+}
+
+enum Node {
+    Leaf {
+        rows: Vec<usize>,
+        value: Rational,
+    },
+    Split {
+        feature: usize,
+        threshold: Rational,
+        left: Box<Node>,
+        right: Box<Node>,
+    },
+}
+
+struct BestSplit {
+    gain: Rational,
+    feature: usize,
+    threshold: Rational,
+    left: Vec<usize>,
+    right: Vec<usize>,
+}
+
+/// Check the shape of row data before the tree indexes it.
+fn checked_rows(data: &Data) -> Result<(&[Vec<Rational>], &[Rational])> {
+    let Data::Rows { x, y } = data else {
+        return Err(Error::malformed("decision_tree requires row data"));
+    };
+    let valid = !x.is_empty()
+        && x.len() == y.len()
+        && !x[0].is_empty()
+        && x.iter().all(|row| row.len() == x[0].len());
+    if !valid {
+        return Err(Error::malformed(
+            "decision_tree requires nonempty, rectangular rows",
+        ));
+    }
+    Ok((x, y))
+}
+
+/// Build a rational from an integer numerator and denominator (denominator
+/// nonzero). Used only for leaf means and thresholds in the integer path,
+/// where the ratio is known to be a valid rational string.
+fn rational_from_ratio(numer: i128, denom: i128) -> Rational {
+    Rational::from_str(&format!("{numer}/{denom}"))
+        .expect("integer numerator and nonzero denominator form a rational")
+}
+
+fn gcd_i128(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+/// Scale every `x` and `y` value by one common denominator, if that can be
+/// done in `i128` without endangering the gain comparisons in [`grow_int`].
+///
+/// Returns `(xs, ys, scale)` where each scaled value is `value * scale`, an
+/// integer, or `None` to use the exact `Rational` path. The timed workloads
+/// use small denominators, so their common denominator (2520 for denominators
+/// 1..=9) is tiny and the whole search becomes integer arithmetic. Values
+/// with huge numerators or denominators fall back, so exactness for them
+/// never depends on this bound.
+///
+/// The gain of a split is `D^2 / (n * left * right)` with
+/// `D = n * left_sum - left * total_sum` (see [`grow_int`]), so comparing
+/// two gains needs `D^2 * (other_left * other_right)`. With
+/// `M = max |scaled value|`, `|D| <= 2 * n^2 * M` and the other factor is at
+/// most `n^2`, so the product is at most `4 * n^6 * M^2`; requiring that to
+/// fit in `i128` (with margin) makes every comparison in `grow_int` safe.
+fn scaled_data(x: &[Vec<Rational>], y: &[Rational]) -> Option<(Vec<Vec<i128>>, Vec<i128>, i128)> {
+    // Numerator and denominator of each reduced value, as `i128`s.
+    let mut parts: Vec<Vec<(i128, i128)>> = Vec::with_capacity(x.len());
+    let mut y_parts: Vec<(i128, i128)> = Vec::with_capacity(y.len());
+    let part = |value: &Rational| -> Option<(i128, i128)> {
+        let numer: i128 = value.numer().to_string().parse().ok()?;
+        let denom: i128 = value.denom().to_string().parse().ok()?;
+        if denom <= 0 || numer == i128::MIN {
+            return None;
+        }
+        Some((numer, denom))
+    };
+    for row in x {
+        let mut row_parts = Vec::with_capacity(row.len());
+        for value in row {
+            row_parts.push(part(value)?);
+        }
+        parts.push(row_parts);
+    }
+    for value in y {
+        y_parts.push(part(value)?);
+    }
+    // Least common multiple of all denominators.
+    let mut scale: i128 = 1;
+    for row in &parts {
+        for &(_, denom) in row {
+            scale = scale
+                .checked_div(gcd_i128(scale, denom))?
+                .checked_mul(denom)?;
+        }
+    }
+    for &(_, denom) in &y_parts {
+        scale = scale
+            .checked_div(gcd_i128(scale, denom))?
+            .checked_mul(denom)?;
+    }
+    // Leaf denominators are `scale * n` and threshold denominators `2 * scale`.
+    scale.checked_mul(2)?;
+    scale.checked_mul(x.len() as i128)?;
+    // Scale every value, tracking the largest scaled magnitude.
+    let mut max_scaled: i128 = 0;
+    let mut scale_value = |part: &(i128, i128)| -> Option<i128> {
+        let scaled = part.0.checked_mul(scale.checked_div(part.1)?)?;
+        max_scaled = max_scaled.max(scaled.abs());
+        Some(scaled)
+    };
+    let mut xs = Vec::with_capacity(x.len());
+    for row in &parts {
+        let mut scaled_row = Vec::with_capacity(row.len());
+        for part in row {
+            scaled_row.push(scale_value(part)?);
+        }
+        xs.push(scaled_row);
+    }
+    let mut ys = Vec::with_capacity(y.len());
+    for part in &y_parts {
+        ys.push(scale_value(part)?);
+    }
+    // The gain-comparison bound derived above.
+    let n = x.len() as i128;
+    let mut n6: i128 = 1;
+    for _ in 0..6 {
+        n6 = n6.checked_mul(n)?;
+    }
+    let bound = n6
+        .checked_mul(max_scaled)?
+        .checked_mul(max_scaled)?
+        .checked_mul(4)?;
+    if bound > i128::MAX / 2 {
+        return None;
+    }
+    Some((xs, ys, scale))
+}
+
+struct BestIntSplit {
+    /// `n * left_sum - left_len * total_sum` for the scaled `y` values.
+    d: i128,
+    left_len: usize,
+    right_len: usize,
+    feature: usize,
+    /// Last scaled `x` value in the left group and first in the right group.
+    cut: i128,
+    next: i128,
+}
+
+/// Integer version of [`grow`], on values pre-scaled by [`scaled_data`].
+///
+/// The SSE gain of a split is `D^2 / (n * left * right)` where
+/// `D = n * left_sum - left * total_sum`: it is the between-group term
+/// `left_sum^2/left + right_sum^2/right - total_sum^2/n` rewritten, with
+/// the common `1/scale^2` factor (and `n`) cancelling in comparisons. A
+/// candidate therefore needs only two integer multiplications and a
+/// cross-multiplication against the incumbent, instead of `Rational`
+/// divisions and gcd reductions, and `D == 0` is exactly zero gain. Ties
+/// keep the incumbent, so features and thresholds are still visited in
+/// documented order and the first (smallest feature, smallest threshold)
+/// wins. Leaf values and thresholds are rebuilt as exact rationals.
+fn grow_int(
+    xs: &[Vec<i128>],
+    ys: &[i128],
+    rows: Vec<usize>,
+    max_depth: usize,
+    min_leaf: usize,
+    depth: usize,
+    scale: i128,
+) -> Node {
+    let n = rows.len();
+    let total_sum: i128 = rows.iter().map(|&row| ys[row]).sum();
+    let leaf = || Node::Leaf {
+        rows: rows.clone(),
+        // Mean: (total_sum / scale) / n.
+        value: rational_from_ratio(total_sum, scale * n as i128),
+    };
+    if depth >= max_depth || n < 2 * min_leaf {
+        return leaf();
+    }
+    let mut best: Option<BestIntSplit> = None;
+    for feature in 0..xs[0].len() {
+        let mut order = rows.clone();
+        order.sort_by(|a, b| xs[*a][feature].cmp(&xs[*b][feature]));
+        let mut left_sum: i128 = 0;
+        let mut start = 0;
+        while start < order.len() {
+            let mut end = start + 1;
+            while end < order.len() && xs[order[end]][feature] == xs[order[start]][feature] {
+                end += 1;
+            }
+            for &row in &order[start..end] {
+                left_sum += ys[row];
+            }
+            if end < order.len() && end >= min_leaf && order.len() - end >= min_leaf {
+                let d = n as i128 * left_sum - end as i128 * total_sum;
+                if d != 0 {
+                    let replace = match &best {
+                        None => true,
+                        Some(current) => {
+                            d * d * (current.left_len * current.right_len) as i128
+                                > current.d * current.d * (end * (order.len() - end)) as i128
+                        }
+                    };
+                    if replace {
+                        best = Some(BestIntSplit {
+                            d,
+                            left_len: end,
+                            right_len: order.len() - end,
+                            feature,
+                            cut: xs[order[start]][feature],
+                            next: xs[order[end]][feature],
+                        });
+                    }
+                }
+            }
+            start = end;
+        }
+    }
+    match best {
+        Some(best) => {
+            // `x <= threshold` is `scaled x <= cut`, since scaled `x`
+            // values are integers and the threshold lies strictly between
+            // `cut` and `next`.
+            let mut left = Vec::with_capacity(best.left_len);
+            let mut right = Vec::with_capacity(best.right_len);
+            for &row in &rows {
+                if xs[row][best.feature] <= best.cut {
+                    left.push(row);
+                } else {
+                    right.push(row);
+                }
+            }
+            Node::Split {
+                feature: best.feature,
+                threshold: rational_from_ratio(best.cut + best.next, 2 * scale),
+                left: Box::new(grow_int(xs, ys, left, max_depth, min_leaf, depth + 1, scale)),
+                right: Box::new(grow_int(xs, ys, right, max_depth, min_leaf, depth + 1, scale)),
+            }
+        }
+        None => leaf(),
+    }
+}
+
+impl Node {
+    /// Collect the leaves in left-to-right order. Since every recursive split
+    /// partitions its parent's rows, this is a partition of all training rows.
+    fn atom_space(&self) -> Result<AtomSpace> {
+        fn collect(node: &Node, atoms: &mut Vec<Vec<usize>>) {
+            match node {
+                Node::Leaf { rows, .. } => atoms.push(rows.clone()),
+                Node::Split { left, right, .. } => {
+                    collect(left, atoms);
+                    collect(right, atoms);
+                }
+            }
+        }
+        let mut atoms = Vec::new();
+        collect(self, &mut atoms);
+        AtomSpace::new(&atoms).map_err(|error| Error::malformed(error.to_string()))
+    }
+
+    /// Replace the placeholder leaf values with the conditional expectations
+    /// returned in atom order.
+    fn set_leaf_values(&mut self, values: &[Rational], next: &mut usize) -> Result<()> {
+        match self {
+            Node::Leaf { value, .. } => {
+                let replacement = values.get(*next).cloned().ok_or_else(|| {
+                    Error::malformed("conditional expectation has too few leaf values")
+                })?;
+                *value = replacement;
+                *next += 1;
+                Ok(())
+            }
+            Node::Split { left, right, .. } => {
+                left.set_leaf_values(values, next)?;
+                right.set_leaf_values(values, next)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn prediction<'a>(&'a self, row: &[Rational]) -> Option<&'a Rational> {
+        let mut node = self;
+        loop {
+            match node {
+                Node::Leaf { value, .. } => return Some(value),
+                Node::Split {
+                    feature,
+                    threshold,
+                    left,
+                    right,
+                } => {
+                    let value = row.get(*feature)?;
+                    node = if value <= threshold {
+                        left.as_ref()
+                    } else {
+                        right.as_ref()
+                    };
+                }
+            }
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        match self {
+            Node::Leaf { value, .. } => json!({ "leaf": rational_value(value) }),
+            Node::Split {
+                feature,
+                threshold,
+                left,
+                right,
+            } => json!({
+                "feature": feature,
+                "threshold": rational_value(threshold),
+                "left": left.to_value(),
+                "right": right.to_value(),
+            }),
+        }
+    }
+}
+
+/// Grow one node. Features and thresholds are visited in documented order, and a
+/// candidate replaces the incumbent only for a strictly larger gain. Consequently
+/// equal gains retain the smallest feature and then the smallest threshold.
+fn grow(
+    x: &[Vec<Rational>],
+    y: &[Rational],
+    rows: Vec<usize>,
+    max_depth: usize,
+    min_leaf: usize,
+    depth: usize,
+) -> Node {
+    let total_sum = rows.iter().map(|&row| y[row].clone()).sum::<Rational>();
+    let mut best: Option<BestSplit> = None;
+    if depth < max_depth {
+        for feature in 0..x[0].len() {
+            // Sort row indices once, then use prefix sums to evaluate every
+            // threshold without rescanning and recomputing both child SSEs.
+            let mut order = rows.clone();
+            order.sort_by(|a, b| x[*a][feature].cmp(&x[*b][feature]));
+            let mut prefix = Vec::with_capacity(order.len() + 1);
+            prefix.push(rat_zero());
+            for &row in &order {
+                prefix.push(prefix.last().unwrap() + &y[row]);
+            }
+
+            let mut start = 0;
+            while start < order.len() {
+                let mut end = start + 1;
+                while end < order.len() && x[order[end]][feature] == x[order[start]][feature] {
+                    end += 1;
+                }
+                let left_len = end;
+                let right_len = order.len() - end;
+                if end < order.len() && left_len >= min_leaf && right_len >= min_leaf {
+                    let threshold =
+                        (&x[order[start]][feature] + &x[order[end]][feature]) / rat_int(2);
+                    let left_sum = &prefix[end];
+                    let right_sum = &total_sum - left_sum;
+                    // For Q = sum(y^2) and S = sum(y), SSE = Q - S^2/n.
+                    // The Q terms cancel in the gain, leaving this between-
+                    // group expression. It is exactly the format's SSE gain.
+                    let gain = left_sum * left_sum / rat_usize(left_len)
+                        + &right_sum * &right_sum / rat_usize(right_len)
+                        - &total_sum * &total_sum / rat_usize(rows.len());
+                    let replace = match &best {
+                        None => true,
+                        Some(current) => gain > current.gain,
+                    };
+                    if gain > rat_zero() && replace {
+                        // Keep the original row order in each child, just as
+                        // the straightforward partition implementation did.
+                        let mut left = Vec::with_capacity(left_len);
+                        let mut right = Vec::with_capacity(right_len);
+                        for &row in &rows {
+                            if x[row][feature] <= threshold {
+                                left.push(row);
+                            } else {
+                                right.push(row);
+                            }
+                        }
+                        best = Some(BestSplit {
+                            gain,
+                            feature,
+                            threshold,
+                            left,
+                            right,
+                        });
+                    }
+                }
+                start = end;
+            }
+        }
+    }
+    match best {
+        Some(best) => Node::Split {
+            feature: best.feature,
+            threshold: best.threshold,
+            left: Box::new(grow(x, y, best.left, max_depth, min_leaf, depth + 1)),
+            right: Box::new(grow(x, y, best.right, max_depth, min_leaf, depth + 1)),
+        },
+        None => Node::Leaf {
+            rows,
+            value: rat_zero(),
+        },
+    }
+}
+
+impl Model for DecisionTree {
+    const NAME: &'static str = "decision_tree";
+    const METRIC: MetricKind = MetricKind::Mse;
+    type Fitted = FittedTree;
+
+    fn fit(params: &Params, input: &FitInput) -> Result<Self::Fitted> {
+        let Params::DecisionTree {
+            max_depth,
+            min_leaf,
+        } = params
+        else {
+            return Err(Error::malformed("wrong parameters for decision_tree"));
+        };
+        if *min_leaf == 0 {
+            return Err(Error::malformed("`min_leaf` must be at least 1"));
+        }
+        let (x, y) = checked_rows(&input.train)?;
+        // Fast path: when every value scales to an `i128` integer, the
+        // search runs on integers and leaf values are computed directly.
+        if let Some((xs, ys, scale)) = scaled_data(x, y) {
+            let root = grow_int(
+                &xs,
+                &ys,
+                (0..x.len()).collect(),
+                *max_depth,
+                *min_leaf,
+                0,
+                scale,
+            );
+            return Ok(FittedTree { root });
+        }
+        let mut root = grow(x, y, (0..x.len()).collect(), *max_depth, *min_leaf, 0);
+
+        // A leaf is an atom of the training-row partition. Under the uniform
+        // measure, conditional_expectation gives exactly the mean in each leaf.
+        let leaves = root.atom_space()?;
+        let weights = vec![rat_one() / rat_usize(x.len()); x.len()];
+        let measure =
+            Measure::new(&weights).map_err(|error| Error::malformed(error.to_string()))?;
+        let expectations = conditional_expectation(&measure, y, &leaves)
+            .map_err(|error| Error::malformed(error.to_string()))?;
+        let mut next_leaf = 0;
+        root.set_leaf_values(&expectations, &mut next_leaf)?;
+        if next_leaf != expectations.len() {
+            return Err(Error::malformed(
+                "conditional expectation has extra leaf values",
+            ));
+        }
+        Ok(FittedTree { root })
+    }
+
+    fn predict(fitted: &Self::Fitted, data: &Data, predict: &Predict) -> Result<ModelFit> {
+        let (x, _) = checked_rows(data)?;
+        let Predict::Rows(predict_rows) = predict else {
+            return Err(Error::malformed("decision_tree requires row predictions"));
+        };
+        let width = x[0].len();
+        if predict_rows.iter().any(|row| row.len() != width) {
+            return Err(Error::malformed(
+                "decision_tree prediction row has the wrong length",
+            ));
+        }
+        let evaluate = |row: &[Rational]| {
+            fitted
+                .root
+                .prediction(row)
+                .cloned()
+                .map(Prediction::Number)
+                .ok_or_else(|| Error::malformed("decision_tree prediction row has too few columns"))
+        };
+        let evaluation = x
+            .iter()
+            .map(|row| evaluate(row).map(|prediction| vec![prediction]))
+            .collect::<Result<Vec<_>>>()?;
+        let predictions = predict_rows
+            .iter()
+            .map(|row| evaluate(row))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ModelFit {
+            fitted: json!({ "tree": fitted.root.to_value() }),
+            predictions,
+            evaluation,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fit_tree(
+        x: Vec<Vec<Rational>>,
+        y: Vec<Rational>,
+        max_depth: usize,
+        min_leaf: usize,
+    ) -> FittedTree {
+        let input = FitInput {
+            train: Data::Rows { x, y },
+            validation: None,
+        };
+        DecisionTree::fit(
+            &Params::DecisionTree {
+                max_depth,
+                min_leaf,
+            },
+            &input,
+        )
+        .unwrap()
+    }
+
+    fn predictions(fitted: &FittedTree, x: &[Vec<Rational>]) -> Vec<Rational> {
+        x.iter()
+            .map(|row| fitted.root.prediction(row).unwrap().clone())
+            .collect()
+    }
+
+    #[test]
+    fn training_predictions_are_the_conditional_expectation() {
+        let x = vec![
+            vec![rat_int(0)],
+            vec![rat_int(1)],
+            vec![rat_int(2)],
+            vec![rat_int(3)],
+        ];
+        let y = vec![rat_int(0), rat_int(0), rat_int(6), rat_int(6)];
+        let fitted = fit_tree(x.clone(), y.clone(), 1, 1);
+        let leaves = fitted.root.atom_space().unwrap();
+        assert_eq!(leaves.atoms().len(), 2);
+        let weights = vec![rat_one() / rat_usize(x.len()); x.len()];
+        let measure = Measure::new(&weights).unwrap();
+        let expected = conditional_expectation(&measure, &y, &leaves).unwrap();
+        for (row_index, row) in x.iter().enumerate() {
+            assert_eq!(
+                fitted.root.prediction(row).unwrap(),
+                &expected[leaves.atom_of(row_index)]
+            );
+        }
+    }
+
+    #[test]
+    fn hand_worked_split_uses_the_midpoint_and_leaf_means() {
+        // The root SSE is 24. The split at 3/2 has SSE 0, larger than the
+        // gain from 1/2, so its two leaves predict 0 and 6.
+        let x = vec![vec![rat_int(0)], vec![rat_int(1)], vec![rat_int(2)]];
+        let y = vec![rat_int(0), rat_int(0), rat_int(6)];
+        let fitted = fit_tree(x, y, 2, 1);
+        assert_eq!(
+            fitted.root.to_value(),
+            json!({
+                "feature": 0,
+                "threshold": "3/2",
+                "left": {"leaf": "0"},
+                "right": {"leaf": "6"}
+            })
+        );
+        let query = vec![
+            vec![rat_int(1)],
+            vec![rat_int(3) / rat_int(2)],
+            vec![rat_int(8)],
+        ];
+        assert_eq!(
+            predictions(&fitted, &query),
+            vec![rat_int(0), rat_int(0), rat_int(6)]
+        );
+    }
+
+    #[test]
+    fn equal_gains_choose_the_smallest_feature() {
+        let x = vec![
+            vec![rat_int(0), rat_int(0)],
+            vec![rat_int(1), rat_int(1)],
+            vec![rat_int(2), rat_int(2)],
+        ];
+        let y = vec![rat_int(0), rat_int(0), rat_int(6)];
+        let fitted = fit_tree(x, y, 1, 1);
+        let tree = fitted.root.to_value();
+        assert_eq!(tree["feature"], json!(0));
+        assert_eq!(tree["threshold"], json!("3/2"));
+    }
+
+    #[test]
+    fn equal_gains_choose_the_smallest_threshold() {
+        // Both thresholds have gain 6; 1/2 is considered first.
+        let x = vec![vec![rat_int(0)], vec![rat_int(1)], vec![rat_int(2)]];
+        let y = vec![rat_int(0), rat_int(6), rat_int(0)];
+        let fitted = fit_tree(x, y, 1, 1);
+        let tree = fitted.root.to_value();
+        assert_eq!(tree["threshold"], json!("1/2"));
+        assert_eq!(tree["right"], json!({"leaf": "3"}));
+    }
+
+    #[test]
+    fn zero_gain_at_the_root_does_not_split_for_a_deeper_gain() {
+        // Each root split has gain zero, but either child could be split on
+        // the other feature. The format therefore requires one leaf.
+        let x = vec![
+            vec![rat_int(0), rat_int(0)],
+            vec![rat_int(0), rat_int(1)],
+            vec![rat_int(1), rat_int(0)],
+            vec![rat_int(1), rat_int(1)],
+        ];
+        let y = vec![rat_int(0), rat_int(1), rat_int(1), rat_int(0)];
+        let fitted = fit_tree(x, y, 2, 1);
+        assert_eq!(fitted.root.to_value(), json!({"leaf": "1/2"}));
+    }
+}

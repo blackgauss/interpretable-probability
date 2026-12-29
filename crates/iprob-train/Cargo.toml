@@ -1,0 +1,17 @@
+[package]
+name = "iprob-train"
+description = "Small classical models trained in exact arithmetic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+iprob = { path = "../iprob" }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+
+[[bench]]
+name = "laptop"
+harness = false

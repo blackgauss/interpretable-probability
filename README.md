@@ -1,0 +1,83 @@
+# Interpretable probability
+
+Probability in Rust where the answers are exact and can show their working.
+
+- **`iprob`**, the library: events, conditioning, best linear predictors,
+  stochastic kernels, martingales, stopping times and the Doob decomposition on
+  finite spaces. Exact fractions throughout, plus a fast sampling engine that
+  reports its own error.
+- **`iprob-train`**: linear regression, ridge, naive Bayes, Markov chains and
+  decision trees, trained in exact fractions. The same request always gives the
+  same bytes.
+
+## An answer with its working
+
+One person in 100 is ill. A test finds 9 in 10 of the ill, and is wrong about 1
+in 20 of the healthy. `cargo run --example rare_disease` prints:
+
+```text
+How likely is someone with a positive test to be ill?
+
+2 of 4 outcomes fit what is known; together they weigh 117/2000.
+Ruled out: ill, test negative; healthy, test negative.
+
+  outcome                  before    now  value  adds
+  ill, test positive       9/1000   2/13      1  2/13
+  healthy, test positive  99/2000  11/13      0     0
+
+Answer: 2/13, about 0.1538.
+```
+
+In code, that is `iprob::explain`:
+
+```rust
+use iprob::{explain, rat_int, Measure};
+
+let die = Measure::normalized(&vec![rat_int(1); 6])?;
+let why = explain(&die, &die.indicator(&[5]), &[1, 3, 5])?; // a six, given an even roll
+println!("{}", why.describe(|i| format!("rolled {}", i + 1)));
+```
+
+`cargo run --example monty_hall` is another. So far only conditional
+probabilities and means explain themselves; the models' predictions do not yet.
+
+## Using it
+
+Both crates are libraries, and each has a program that reads JSON:
+
+```sh
+cargo run --release -p iprob -- case.json
+cargo run --release -p iprob-train -- crates/iprob-train/fixtures/linear.json
+```
+
+The formats are in [docs/iprob-json.md](docs/iprob-json.md) and
+[docs/iprob-train-json.md](docs/iprob-train-json.md).
+
+## On an ordinary computer
+
+Running well on consumer hardware is a goal. This is the starting point, on a
+laptop with a Ryzen 9 5900HS (8 cores) and 16 GB, from `cargo bench -p
+iprob-train --bench laptop` on 28 December 2026. One run, so small differences
+mean nothing.
+
+| | size | time | peak memory |
+|---|---|---|---|
+| linear regression | 10,000 x 10 | 0.8 s | 31 MB |
+| linear regression | 1,000 x 50 | 0.7 s | 14 MB |
+| ridge, 4 lambdas | 10,000 x 10 | 3.1 s | 31 MB |
+| ridge, 4 lambdas | 1,000 x 50 | 6.9 s | 15 MB |
+| naive Bayes | 100,000 x 20 | 0.1 s | 267 MB |
+| Markov chain, 50 states | 10,000 sequences of 30 | 1.3 s | 938 MB |
+| decision tree, depth 8 | 10,000 x 10 | 0.1 s | 31 MB |
+| decision tree, depth 8 | 100,000 x 10 | over 10 s | |
+| sampling, 1 thread | | 370 million draws/s | 3 MB |
+| sampling, 16 threads | | 2.8 billion draws/s | 3 MB |
+
+## Tests
+
+`cargo test`. Besides the unit tests, answers are compared with frozen ones from
+independent implementations, including very large numbers, ties and broken input.
+
+## License
+
+[MIT](LICENSE): use it for anything, as long as the copyright notice stays with it.
