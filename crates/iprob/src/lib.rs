@@ -18,7 +18,8 @@
 //! ask what would happen if. [`classes`] looks at all models of one shape at once.
 //! [`counts`] says how sure a sample can make you of any of this, and
 //! [`hidden`] deals with what no data show directly. [`logistic`] has arrows given by a
-//! formula instead of a table.
+//! formula instead of a table. [`sketch`] has commutative diagrams, which can be checked
+//! and completed.
 //!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
@@ -45,6 +46,7 @@ pub mod hidden;
 mod linear;
 pub mod logistic;
 pub mod sample;
+pub mod sketch;
 
 pub use arrow::{Arrow, Inverse, Space};
 pub use causal::{adjust, bounds, Bounds, Diagram};
@@ -55,6 +57,7 @@ pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
 pub use hidden::{HiddenClass, Learned, Meaning};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
+pub use sketch::{Filled, Mismatch, Never, Sketch};
 pub use sample::{
     Estimate, Frequency, SampleStats, VectorStats, sample_estimate, sample_frequency,
     sample_mass, sample_stats, sample_vector_stats,

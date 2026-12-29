@@ -4,7 +4,7 @@
 //! A [`Diagram`] is a set of variables, each with an arrow that makes it from its
 //! direct causes. Seeing a value keeps the diagram and conditions on it. Setting
 //! a value replaces the arrow that made it, which is a different question with a
-//! different answer:
+//! different answer. (For commutative diagrams, see [`crate::sketch`].)
 //!
 //! ```rust
 //! use iprob::{Diagram, Rational, Space};

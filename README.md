@@ -5,7 +5,7 @@ and Markov kernels as arrows between them. The mathematics is established; the
 point here is to make it something you can run. Answers are exact and can show
 their working.
 
-- **`iprob`**, the library: spaces and arrows, hypothesis tests, comparison of
+- **`iprob`**, the library: spaces and arrows, commutative diagrams, hypothesis tests, comparison of
   experiments, intervals and tests from counts, causal diagrams, classes of models,
   hidden variables, logistic regression, events, conditioning, best linear predictors, stochastic kernels, martingales,
   stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
@@ -68,6 +68,27 @@ These work on finite spaces and store whole tables, so they suit small models:
 an arrow may hold at most a million numbers. Continuous distributions and games
 are not here yet, and only naive Bayes and Markov chains among the trained models
 have been connected to the picture.
+
+## Drawings that commute
+
+Finite spaces and arrows form a category, and a `Sketch` is a drawing in it: objects,
+arrows between them, and the demand that every two paths with the same ends are equal.
+`check` says whether it commutes, or where two paths differ most.
+
+With an arrow missing, `fill` looks for it. The answer is the only arrow that fits, or
+two different ones, or a proof that there is none. Many questions are of this kind:
+
+| what is drawn | the missing arrow | the question |
+|---|---|---|
+| truth to X, truth to Y | X to Y | is experiment X at least as good as Y? (Blackwell) |
+| truth to X, truth to T(X) | T to X | is the statistic T sufficient? |
+| evidence, and evidence with hypothesis | evidence to hypothesis | what does the evidence say? (Bayes) |
+
+`cargo run --example missing_arrow` asks all three. Bayes' rule is the only arrow that
+fits, as long as all evidence can occur.
+
+Every path may go through missing arrows once, which keeps the equations linear. A
+`Diagram`, below, is something else: a causal graph.
 
 ## What would happen if
 
