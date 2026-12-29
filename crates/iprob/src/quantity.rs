@@ -87,6 +87,11 @@ impl<'a> Quantity<'a> {
         Ok(Self { space, values: Cow::Borrowed(values.on(space)?) })
     }
 
+    /// The same for a list made here, of the right length.
+    pub(crate) fn from_vec(space: &'a Space, values: Vec<Rational>) -> Self {
+        Self { space, values: values.into() }
+    }
+
     /// The event of all points for which `holds` is true: 1 there and 0 elsewhere.
     pub fn event(space: &'a Space, mut holds: impl FnMut(usize) -> bool) -> Self {
         Self::new(space, |i| if holds(i) { rat_one() } else { rat_zero() })

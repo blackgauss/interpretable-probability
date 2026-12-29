@@ -128,6 +128,32 @@ In `cargo run --example coarser_view`, a forecast that knows only the site is ex
 right for every site, and wrong for every device. Whether a forecast is right depends on
 the view it is judged from.
 
+### What explains it, and how simply
+
+A conditional mean and a regression are both the nearest quantity to `f` among those that
+are allowed. `nearest(&state, &allowed, &f)` finds it for any choice:
+
+| what is allowed | what it is |
+|---|---|
+| all that some `Information` settles | the conditional mean |
+| `Span::of`, a few quantities added up | the regression on them |
+| `Span::patterns`, functions of at most 1, 2, ... factors, added up | single effects, then pairs, and so on |
+
+`steps` allows more at each step and says what that adds. `cargo run --example
+how_complicated` does this for plants that need sun, water and feed:
+
+```text
+  part           size  share
+  one at a time  51/4  17/21
+  pairs          11/4  11/63
+  all three       1/4   1/63
+```
+
+`effects` puts several explanations side by side. If sunny beds also get more water, the
+two explain some of the same growth, and their sizes add up to more than there is. The
+answer then says which parts overlap. `overlap` finds out whether that can happen at all:
+for two pieces of information, it cannot exactly when they are independent.
+
 ### Another crowd
 
 `change(&from, &to)` is the change of measure between two distributions: how many times

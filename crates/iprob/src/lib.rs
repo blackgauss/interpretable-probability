@@ -12,7 +12,9 @@
 //!   reports each estimate **with its standard error**.
 //!
 //! [`quantity`] has numbers on a space, with events among them, and [`information`] says
-//! which points can be told apart. Neither needs any chances.
+//! which points can be told apart. Neither needs any chances. [`mod@nearest`] explains a
+//! quantity by the nearest one that is simple enough, which is conditional expectation,
+//! regression or a split into main effects and patterns, by what counts as simple.
 //!
 //! [`arrow`] puts this in one picture: spaces, and Markov kernels as arrows
 //! between them, which compose, run side by side and invert. [`mod@given`] is conditional
@@ -62,6 +64,7 @@ pub mod information;
 mod linear;
 pub mod logistic;
 pub mod mixed;
+pub mod nearest;
 pub mod network;
 pub mod pool;
 pub mod quantity;
@@ -84,6 +87,7 @@ pub use hidden::{HiddenClass, Learned, Meaning};
 pub use information::Information;
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use mixed::{Mixed, Moments, Part};
+pub use nearest::{effects, nearest, overlap, steps, Family, Nearest, Span, Split};
 pub use network::{Case, Layer, LearnedNetwork, Network};
 pub use pool::{pool, Beta, Chance, Pool};
 pub use quantity::{Quantity, Values};
