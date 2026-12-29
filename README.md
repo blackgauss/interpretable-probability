@@ -69,6 +69,32 @@ an arrow may hold at most a million numbers. Of continuous distributions, only t
 normal ones and mixtures of them are here, below, and games are not here yet. All
 the trained models have been connected to the picture.
 
+## One table, five questions
+
+In 1973, 4,526 people applied to the six largest graduate departments at Berkeley. 45% of
+the men were admitted, and 30% of the women. A statistical model of this is a set of
+arrows, and `cargo run --release --example berkeley` asks the same things of each one:
+
+| | in this library | for sex -> department -> admission |
+|---|---|---|
+| What can it say? | `ModelClass` | sex matters only through the choice of department |
+| Which version is nearest to the data? | `fit` | the rates that were seen, for each arrow |
+| How far off is it, and where? | `gap`, `cases` | 0.0035 bits, 88% of that in department A |
+| Is that more than luck? | `test` | yes: luck gives as much in 2 of 1,000 shuffles |
+| How well will it predict? | `unseen`, `shortfall` | nearly as well as the model with all links |
+
+Most of the difference comes from where people applied: more women chose departments that
+admit few. That link accounts for 0.1945 bits. What is left is small, but real, and it
+runs the other way: department A admitted 82% of the women and 62% of the men. In each of
+the other five, the difference could be luck.
+
+If the full model were the truth, it would take more than 1,000 people before it predicts
+better than the one without the direct link.
+
+This describes the table. It does not show why people chose the departments they did, or
+that anyone was treated fairly. The data are from Bickel, Hammel and O'Connell, "Sex Bias in
+Graduate Admissions" (Science, 1975).
+
 ## What can be measured, and what can be told apart
 
 Two things about a space need no chances at all.
@@ -539,10 +565,11 @@ looks at the link that exercise -> sleep -> mood leaves out:
 
 | days | gap | luck gives that | ruled out |
 |---|---|---|---|
-| 50 | 0.0343 bits | 34% of the time | no |
-| 500 | 0.0085 bits | 5% of the time | not quite |
+| 50 | 0.0343 bits | 35% of the time | no |
+| 500 | 0.0085 bits | 5% of the time | borderline |
 | 5,000 | 0.0066 bits | 0.01% of the time, the least that 9,999 shuffles can say | yes |
 
+- `Independence::cases` says in which cases a link shows, as in the table of admissions above.
 - The promise holds for samples of any size: with a limit of 1 in 20, something true is ruled
   out in at most 1 of 20 samples. `ruled_out` keeps to that for all parts of a class together.
 - It asks about one link at a time, and so it sees far smaller effects than `Candidates`, which

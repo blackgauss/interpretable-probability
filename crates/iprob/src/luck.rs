@@ -132,11 +132,12 @@ impl ModelClass {
     /// is used can depend on each other, and then shuffling them is no longer fair.
     pub fn test(&self, counts: &Counts, shuffles: usize, seed: u64) -> Result<Test> {
         let gap = self.gap(&counts.frequencies()?)?;
-        let chance = |(k, part): (usize, &Assumption)| match &part.rule {
-            Rule::Independent(i) => i.luck(counts, shuffles, chunk_seed(seed, k)).map(Some),
+        // The same seed for each, so that a claim gets the same answer in every class.
+        let chance = |part: &Assumption| match &part.rule {
+            Rule::Independent(i) => i.luck(counts, shuffles, seed).map(Some),
             Rule::Same { .. } => Ok(None),
         };
-        let chances = gap.parts().iter().enumerate().map(chance).collect::<Result<_>>()?;
+        let chances = gap.parts().iter().map(chance).collect::<Result<_>>()?;
         Ok(Test { gap, chances })
     }
 }
@@ -270,6 +271,11 @@ mod tests {
         let out = test.ruled_out(&r(1, 20));
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].rule.to_string(), "b and a are independent");
+        // the same claim gets the same answer in another class, and on its own
+        let linked = ModelClass::new().with(&a, &[]).unwrap().with(&b, &["a"]).unwrap().with(&c, &[]).unwrap();
+        assert_eq!(linked.test(&counts, 999, 7).unwrap().chances(), &test.chances()[1..]);
+        let Rule::Independent(claim) = &out[0].rule else { panic!() };
+        assert_eq!(test.chances()[0], Some(claim.luck(&counts, 999, 7).unwrap()));
         // three were tested, so 1/1000 is not enough for 1/500
         assert!(test.ruled_out(&r(1, 500)).is_empty() && test.ruled_out(&r(3, 1000)).len() == 1);
         assert!(test.ruled_out(&rat_zero()).is_empty());

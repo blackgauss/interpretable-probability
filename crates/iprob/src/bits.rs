@@ -28,7 +28,7 @@
 //! nearest, but the two ways can differ.
 
 use crate::classes::{Independence, ModelClass, Rule};
-use crate::{rat_f64, rat_one, rat_zero, Arrow, Change, Diagram, Rational, Result, Space};
+use crate::{rat_f64, rat_one, rat_zero, Arrow, Change, Diagram, Error, Rational, Result, Space};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use std::collections::{BTreeMap, BTreeSet};
@@ -229,6 +229,38 @@ impl Gap {
     }
 }
 
+impl Independence {
+    /// Where the distance from this independence comes from: how much each case of what is
+    /// known adds to it, with the largest first. Together they are the part of
+    /// [`ModelClass::gap`] with this rule. Cases that never happen are left out.
+    ///
+    /// The case lists the values in the order of `given`.
+    pub fn cases(&self, data: &Arrow) -> Result<Vec<(Vec<String>, Bits)>> {
+        data.measure()?; // a distribution, not an arrow from somewhere
+        let names = self.given.iter().chain([&self.b, &self.a]);
+        let picks: Vec<usize> = names.map(|n| data.target().factor(n)).collect::<Result<_>>()?;
+        if (1..picks.len()).any(|i| picks[..i].contains(&picks[i])) {
+            return Err(Error::Malformed("the variables must be different ones".into()));
+        }
+        let spaces: Vec<Space> = picks.iter().map(|&k| data.target().only(k)).collect();
+        let known = &spaces[..self.given.len()];
+        let (b, a) = (spaces[known.len()].size(), spaces[known.len() + 1].size());
+        let all = share(data.at(0), data.target(), &picks);
+        let mut out = vec![];
+        for (i, part) in all.chunks(a * b).enumerate().filter(|(_, part)| part.iter().any(|p| *p > rat_zero())) {
+            let (mut left, mut case) = (i, vec![]);
+            for space in known.iter().rev() {
+                case.push(space.label(left % space.size()));
+                left /= space.size();
+            }
+            case.reverse();
+            out.push((case, tells(part, b, a)));
+        }
+        out.sort_by(|a, b| b.1.value().total_cmp(&a.1.value()));
+        Ok(out)
+    }
+}
+
 impl ModelClass {
     /// How far the nearest model of this class is from a distribution, and why. Variables
     /// that the class does not have are left out.
@@ -379,7 +411,24 @@ mod tests {
             let whole = whole.fit(&data).unwrap();
             for part in gap.parts() {
                 assert!(part.bits.value() > -1e-12);
-                if let Rule::Independent(_) = part.rule {
+                if let Rule::Independent(claim) = &part.rule {
+                    let cases = claim.cases(&data).unwrap();
+                    assert_eq!(cases.iter().fold(Bits::default(), |sum, c| sum.plus(&c.1)), part.bits);
+                    // each case adds what it would alone, as often as it happens
+                    for (case, bits) in &cases {
+                        let seen: Vec<(&str, &str)> = claim.given.iter().zip(case).map(|(n, v)| (n.as_str(), v.as_str())).collect();
+                        let often = data.at(0).iter().enumerate().filter(|(i, _)| {
+                            let at = data.target().split(*i);
+                            seen.iter().all(|(n, v)| {
+                                let k = data.target().factor(n).unwrap();
+                                data.target().only(k).label(at[k]) == *v
+                            })
+                        });
+                        let often: Rational = often.map(|(_, p)| p).sum();
+                        let here = whole.given(&seen, &[&claim.b, &claim.a]).unwrap();
+                        let alone = Independence { given: vec![], ..claim.clone() }.cases(&here).unwrap();
+                        assert_eq!(*bits, Bits::sum(alone[0].1.terms.iter().map(|(of, times)| (times * &often, of.clone()))));
+                    }
                     assert_eq!(part.bits.is_zero(), part.rule.holds(&whole).unwrap(), "{}", part.rule);
                     if part.bits.is_zero() { none += 1 } else { some += 1 }
                 }
