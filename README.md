@@ -69,6 +69,42 @@ an arrow may hold at most a million numbers. Of continuous distributions, only t
 normal ones and mixtures of them are here, below, and games are not here yet. All
 the trained models have been connected to the picture.
 
+## What can be measured, and what can be told apart
+
+Two things about a space need no chances at all.
+
+A `Quantity` is a number for each point. An event is a quantity that is 0 or 1, so `and`,
+`or` and `not` are arithmetic, and the chance of an event is its mean. A quantity knows its
+space, and is refused where it does not belong, even if the sizes match.
+
+`Information` says which points can be told apart:
+
+| the question | the call |
+|---|---|
+| Does this tell at least as much as that? | `a.tells(&b)` |
+| What do they tell together? | `a.with(&b)` |
+| What do both tell, each on its own? | `a.shared(&b)` |
+| Does it settle this quantity? | `a.settles(&f)` |
+
+In `cargo run --example what_you_can_tell`, two dice are thrown, and you hear the total,
+or how far apart they are:
+
+```text
+  told          groups  explained  left over  settles the higher die
+  total           11     10447/6480 97/270     false
+  gap             6      665/1296   35/24      false
+  both            21     2555/1296  0          true
+```
+
+Both together settle how high the higher die is, but not which one it was. On their own,
+both tell whether the total is even, and that is all they share.
+
+These types cost next to nothing. A quantity is a list of numbers and a reference to its
+space, information is one number per point, and which code to run is settled when the
+program is compiled. Plain lists still work wherever a quantity does. Conditioning on
+information builds no table: for 5,000 points in 200 groups it takes 0.03 seconds instead
+of 3, and it also works where the table would be too large.
+
 ## Seeing less
 
 A *view* is any arrow out of a space: one that merges points, forgets a factor, or
@@ -78,7 +114,7 @@ given that view, as a function on what the view shows.
 | the view | the answer |
 |---|---|
 | nothing | the plain mean |
-| a function | the mean in each group |
+| a function, or `Information` | the mean in each group |
 | an experiment | the posterior mean |
 | everything | `f` itself |
 

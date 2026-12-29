@@ -32,7 +32,7 @@
 //! ```
 
 use crate::explain::table;
-use crate::{rat_one, rat_zero, Arrow, Error, Rational, Result};
+use crate::{rat_one, rat_zero, Arrow, Error, Rational, Result, Values};
 
 /// How to get from one distribution to another by reweighting. See [`change`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,11 +55,9 @@ pub fn change(from: &Arrow, to: &Arrow) -> Result<Change> {
 
 /// The distribution in which every point counts `weights` times as much as in `state`,
 /// scaled to add to 1.
-pub fn reweigh(state: &Arrow, weights: &[Rational]) -> Result<Arrow> {
+pub fn reweigh(state: &Arrow, weights: &(impl Values + ?Sized)) -> Result<Arrow> {
     let mu = state.measure()?;
-    if weights.len() != mu.n() {
-        return Err(Error::SizeMismatch { got: weights.len(), want: mu.n() });
-    }
+    let weights = weights.on(state.target())?;
     if let Some(bad) = weights.iter().find(|w| **w < rat_zero()) {
         return Err(Error::Malformed(format!("a weight cannot be negative, like {bad}")));
     }
@@ -102,10 +100,8 @@ impl Change {
 
     /// The mean of `f` under the new distribution, as a weighted mean under the old one.
     /// An error if that takes a value of `f` at a point which the old one never shows.
-    pub fn mean(&self, f: &[Rational]) -> Result<Rational> {
-        if f.len() != self.ratios.len() {
-            return Err(Error::SizeMismatch { got: f.len(), want: self.ratios.len() });
-        }
+    pub fn mean(&self, f: &(impl Values + ?Sized)) -> Result<Rational> {
+        let f = f.on(self.from.target())?;
         if let Some(x) = self.missing().find(|&x| f[x] != rat_zero()) {
             return Err(Error::Malformed(format!(
                 "`{}` never occurs at the start, so no reweighting can say what it adds",

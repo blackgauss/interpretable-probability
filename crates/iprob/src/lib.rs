@@ -11,6 +11,9 @@
 //! * the **sampling** engine in [`sample`] is seeded and multi-threaded, and
 //!   reports each estimate **with its standard error**.
 //!
+//! [`quantity`] has numbers on a space, with events among them, and [`information`] says
+//! which points can be told apart. Neither needs any chances.
+//!
 //! [`arrow`] puts this in one picture: spaces, and Markov kernels as arrows
 //! between them, which compose, run side by side and invert. [`mod@given`] is conditional
 //! expectation given any arrow out of a space, and [`mod@change`] turns one distribution into
@@ -55,11 +58,13 @@ pub mod formula;
 pub mod gauss;
 pub mod given;
 pub mod hidden;
+pub mod information;
 mod linear;
 pub mod logistic;
 pub mod mixed;
 pub mod network;
 pub mod pool;
+pub mod quantity;
 pub mod regions;
 pub mod sample;
 pub mod sketch;
@@ -74,12 +79,14 @@ pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
 pub use formula::{read, typical_shared, Fitted, Reading, Step};
 pub use gauss::{Gauss, GaussComparison, GaussInverse};
-pub use given::{given, Given};
+pub use given::{given, Given, View};
 pub use hidden::{HiddenClass, Learned, Meaning};
+pub use information::Information;
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use mixed::{Mixed, Moments, Part};
 pub use network::{Case, Layer, LearnedNetwork, Network};
 pub use pool::{pool, Beta, Chance, Pool};
+pub use quantity::{Quantity, Values};
 pub use regions::{Cut, Extreme, Piece, Reason, Regions};
 pub use sketch::{Filled, Mismatch, Never, Sketch};
 pub use sample::{

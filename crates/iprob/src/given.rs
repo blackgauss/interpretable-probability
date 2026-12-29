@@ -1,7 +1,8 @@
 //! Conditional expectation: the best account of a quantity from a coarser view.
 //!
 //! A *view* is any arrow out of the space: a function that merges points, a projection
-//! that forgets a factor, or a noisy measurement. [`given`] finds `E[f | view]`, a
+//! that forgets a factor, or a noisy measurement. One without noise can also be given as
+//! [`crate::Information`], which needs no table. [`given`] finds `E[f | view]`, a
 //! function on what the view shows. It is the only one, up to what never shows, with
 //! `E[g(view) f] = E[g(view) E[f | view]]` for every `g`, and of all functions of the
 //! view it is the nearest to `f` in mean square.
@@ -10,7 +11,7 @@
 //! |---|---|
 //! | [`Arrow::discard`], nothing | the plain mean |
 //! | [`Arrow::identity`], everything | `f` itself |
-//! | a function | the mean over each of its level sets |
+//! | a function, or [`crate::Information`] | the mean over each of its level sets |
 //! | an experiment, from the truth to the data | the posterior mean (Bayes) |
 //! | a view of a view | the conditional mean of the conditional mean |
 //!
@@ -31,7 +32,20 @@
 //! ```
 
 use crate::explain::table;
-use crate::{rat_zero, Arrow, Rational, Result, Space};
+use crate::{rat_zero, Arrow, Rational, Result, Space, Values};
+
+/// Something to look at a space through: an [`Arrow`] or [`crate::Information`].
+pub trait View {
+    /// How likely each thing is to be shown, and the mean of `f` when it is. For what is
+    /// never shown, the mean without looking. `f` has a number for each point of the space.
+    fn look(&self, state: &Arrow, f: &[Rational]) -> Result<(Arrow, Vec<Rational>)>;
+}
+
+impl View for Arrow {
+    fn look(&self, state: &Arrow, f: &[Rational]) -> Result<(Arrow, Vec<Rational>)> {
+        Ok((state.then(self)?, self.invert(state)?.arrow.average(f)?))
+    }
+}
 
 /// `E[f | view]`, as a function on what the view shows. See [`given`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,14 +56,15 @@ pub struct Given {
 }
 
 /// The conditional expectation of `f` given a view, when the point it looks at has the
-/// distribution `state`. For a conditional probability, let `f` be 1 on the event and 0
-/// elsewhere.
-pub fn given(state: &Arrow, view: &Arrow, f: &[Rational]) -> Result<Given> {
-    let means = view.invert(state)?.arrow.average(f)?;
+/// distribution `state`. For a conditional probability, let `f` be an event, which is 1 where
+/// it happens and 0 elsewhere.
+pub fn given(state: &Arrow, view: &impl View, f: &(impl Values + ?Sized)) -> Result<Given> {
     let mu = state.measure()?;
+    let f = f.on(state.target())?;
+    let (shown, means) = view.look(state, f)?;
     let mean = mu.expectation(f);
-    let squares: Vec<Rational> = f.iter().map(|v| (v - &mean) * (v - &mean)).collect();
-    Ok(Given { shown: state.then(view)?, means, spread: mu.expectation(&squares) })
+    let squares: Vec<Rational> = f.iter().map(|v| v * v).collect();
+    Ok(Given { shown, means, spread: mu.expectation(&squares) - &mean * &mean })
 }
 
 impl Given {
@@ -89,8 +104,8 @@ impl Given {
     }
 
     /// Look at the view through another one. This is the conditional mean of `f` given
-    /// `view.then(next)`, found without going back to `f` (the tower property).
-    pub fn through(&self, next: &Arrow) -> Result<Given> {
+    /// both in turn, found without going back to `f` (the tower property).
+    pub fn through(&self, next: &impl View) -> Result<Given> {
         let coarser = given(&self.shown, next, &self.means)?;
         Ok(Given { spread: self.spread.clone(), ..coarser })
     }

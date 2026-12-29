@@ -35,7 +35,7 @@
 //! ```
 
 use crate::explain::table;
-use crate::{kron, rat_one, rat_zero, Error, Kernel, Measure, Rational, Result};
+use crate::{kron, rat_one, rat_zero, Error, Kernel, Measure, Rational, Result, Values};
 
 /// Arrows with more numbers than this are refused.
 pub const MAX_ENTRIES: usize = 1_000_000;
@@ -154,7 +154,7 @@ fn fits(source: &Space, target: &Space) -> Result<()> {
     Ok(())
 }
 
-fn same_space(got: &Space, want: &Space, what: &str) -> Result<()> {
+pub(crate) fn same_space(got: &Space, want: &Space, what: &str) -> Result<()> {
     if got == want {
         return Ok(());
     }
@@ -325,10 +325,8 @@ impl Arrow {
     /// For the inverse of a function this is conditional expectation given that
     /// function, and in general an arrow and its inverse are adjoint:
     /// `E[g * k.average(f)] = E[k_inverse.average(g) * f]`.
-    pub fn average(&self, f: &[Rational]) -> Result<Vec<Rational>> {
-        if f.len() != self.target.size() {
-            return Err(Error::SizeMismatch { got: f.len(), want: self.target.size() });
-        }
+    pub fn average(&self, f: &(impl Values + ?Sized)) -> Result<Vec<Rational>> {
+        let f = f.on(&self.target)?;
         let mean = |row: &Vec<Rational>| row.iter().zip(f).map(|(p, v)| p * v).sum();
         Ok(self.kernel.rows().iter().map(mean).collect())
     }
