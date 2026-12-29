@@ -47,8 +47,17 @@ A new patient takes 0.6892 bits.
 ```
 
 It is a little off, but luck alone gives as much in about a third of samples, so nothing here
-speaks against it. The last line says how hard a patient is to predict that it has not seen. Less
-is better.
+speaks against it. The last line says how hard it is to predict a patient that the model has not
+seen. Less is better, and it only means something next to other numbers:
+
+| what you know | bits for a new patient |
+|---|---|
+| nothing, as for a coin flip | 1 |
+| that 80% of all treatments worked | 0.7182 |
+| the size, the treatment and this model | 0.6892 |
+
+So the model fits well, and yet it saves only 4% compared with the overall rate. Size and treatment
+do not say much about how it will go for a single patient.
 
 To use the library, add this to your `Cargo.toml`. It is not on crates.io yet.
 
@@ -57,6 +66,44 @@ To use the library, add this to your `Cargo.toml`. It is not on crates.io yet.
 iprob = { git = "https://github.com/blackgauss/interpretable-probability" }
 ```
 
+## The whole idea in one picture
+
+```mermaid
+flowchart TB
+    space["<b>Space</b><br/>what can happen"]
+    counts["<b>Counts</b><br/>how often it was seen"]
+    model(["<b>A model</b><br/>any function that turns<br/>counts into an arrow"])
+    arrow["<b>Arrow</b><br/>for each thing you know,<br/>the chances of what follows"]
+    questions["<b>The five questions</b><br/>what can it say?<br/>which version is nearest?<br/>how far off, and where?<br/>is that more than luck?<br/>how well does it predict?"]
+    more["<b>More arrows</b><br/>one after another,<br/>side by side,<br/>or backwards (Bayes' rule)"]
+    known["<b>Information</b> and <b>Quantity</b><br/>what can be told apart,<br/>and numbers to ask about"]
+    guess["<b>Best guesses</b><br/>the mean given what<br/>you know, regression,<br/>fair games"]
+
+    space --> counts
+    space --> known
+    counts -->|go into| model
+    model -->|gives| arrow
+    counts --> questions
+    arrow --> questions
+    arrow --> more
+    arrow --> guess
+    known --> guess
+```
+
+A distribution is an arrow too, from a space with a single point: there is nothing to know yet. So
+it is also what a measure is here, and what Bayes' rule starts from.
+
+| you may know it as | here it is |
+|---|---|
+| a probability distribution | an arrow from a single point |
+| a function | an arrow without chance |
+| an experiment, a likelihood | an arrow from what is true to what is seen |
+| a classifier | an arrow from what you know to the label |
+| a causal diagram, a Bayesian network | several arrows put together |
+| training | the function from counts to an arrow |
+
+[Chances, arrows and views](docs/arrows.md) goes through it step by step.
+
 ## Any kind of model
 
 As a model is only a function, very different ones can be put side by side.
@@ -64,13 +111,14 @@ As a model is only a function, very different ones can be put side by side.
 
 | | how far off, in bits | luck gives as much | a new patient, in bits |
 |---|---|---|---|
+| a diagram: nothing matters | 0.03413 | 0.1% | 0.71825 |
 | a diagram: only the treatment matters | 0.03175 | 0.1% | 0.71795 |
 | a diagram: only the size matters | 0.00356 | 18% | 0.68976 |
 | a diagram: both matter | 0.00000 | 100% | 0.69058 |
 | logistic regression on both | 0.00104 | 32% | **0.68920** |
 | 2 hidden groups | 0.00356 | 8% | 0.68976 |
 
-No counts are added to those that were seen. The model without the size fails by more than luck. Logistic regression predicts best: it lets both
+No counts are added to those that were seen. The models without the size fail by more than luck. Logistic regression predicts best: it lets both
 matter, but has less to learn than the full table. The differences between the best ones are small,
 and could be luck.
 
