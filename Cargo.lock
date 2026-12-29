@@ -61,6 +61,7 @@ dependencies = [
 name = "iprob"
 version = "0.1.0"
 dependencies = [
+ "num-bigint",
  "num-rational",
  "rand",
  "rand_chacha",

@@ -24,6 +24,7 @@
 //! ```
 
 use crate::arrow::{Inverse, MAX_ENTRIES};
+use crate::counts::Interval;
 use crate::linear::{minimise, Solution};
 use crate::{rat_int, rat_one, rat_zero, Arrow, Error, Rational, Result, Space};
 use std::collections::BTreeSet;
@@ -382,7 +383,14 @@ pub enum Bounds {
 /// the treatment is set to `x`. For how much more likely outcome 0 is under
 /// treatment 0 than under treatment 1, that is `[[1, 0], [-1, 0]]`.
 pub fn bounds(data: &Arrow, effect: &[Vec<Rational>]) -> Result<Bounds> {
-    let (from, seen) = (data.source(), data.target());
+    let known = data.kernel().rows().concat();
+    let limits: Vec<Interval> = known.into_iter().map(|p| Interval { low: p.clone(), high: p }).collect();
+    respond(data.source(), data.target(), &limits, effect)
+}
+
+/// [`bounds`], where the chance of each thing seen, for each value of the
+/// instrument, is only known to lie within limits.
+pub(crate) fn respond(from: &Space, seen: &Space, limits: &[Interval], effect: &[Vec<Rational>]) -> Result<Bounds> {
     if from.factors() > 1 || seen.factors() != 2 {
         return Err(Error::Malformed(
             "the data must go from at most one instrument to one treatment and one outcome".into(),
@@ -402,8 +410,8 @@ pub fn bounds(data: &Arrow, effect: &[Vec<Rational>]) -> Result<Bounds> {
     // finitely many types of people, and only their shares are unknown.
     let power = |n: usize, k: usize| u32::try_from(k).ok().and_then(|k| n.checked_pow(k));
     let types = power(xs, zs).zip(power(ys, xs)).and_then(|(a, b)| a.checked_mul(b));
-    let equations = zs * xs * ys;
-    let Some(types) = types.filter(|t| t.saturating_mul(equations) <= MAX_ENTRIES) else {
+    let cells = zs * xs * ys;
+    let Some(types) = types.filter(|t| t.saturating_add(4 * cells).saturating_mul(2 * cells) <= 2 * MAX_ENTRIES) else {
         return Err(Error::Malformed("there are too many ways to respond to bound this effect".into()));
     };
     let digit = |i: usize, n: usize, k: usize| i / n.pow(k as u32) % n;
@@ -411,14 +419,41 @@ pub fn bounds(data: &Arrow, effect: &[Vec<Rational>]) -> Result<Bounds> {
     let takes = |t: usize, z: usize| digit(t / answers, xs, z);
     let ends = |t: usize, x: usize| digit(t % answers, ys, x);
 
-    let mut a = vec![vec![rat_zero(); types]; equations];
-    for t in 0..types {
-        for z in 0..zs {
-            let x = takes(t, z);
-            a[(z * xs + x) * ys + ends(t, x)][t] = rat_one();
+    // One equation for each limit: the types that show up in this cell, with room
+    // to spare below an upper limit or above a lower one.
+    let mut rules: Vec<(Option<usize>, i64, &Rational)> = vec![];
+    for (cell, Interval { low, high }) in limits.iter().enumerate() {
+        if low == high {
+            rules.push((Some(cell), 0, low));
+            continue;
+        }
+        if *high < rat_one() {
+            rules.push((Some(cell), 1, high));
+        }
+        if *low > rat_zero() {
+            rules.push((Some(cell), -1, low));
         }
     }
-    let b: Vec<Rational> = data.kernel().rows().concat();
+    let one = rat_one();
+    if limits.iter().any(|l| l.low != l.high) {
+        rules.push((None, 0, &one)); // the shares add to 1
+    }
+    let spare: Vec<usize> = (0..rules.len()).filter(|&i| rules[i].1 != 0).collect();
+    let a: Vec<Vec<Rational>> = rules
+        .iter()
+        .enumerate()
+        .map(|(i, &(cell, room, _))| {
+            let shows = |t: usize| {
+                cell.is_none_or(|c| {
+                    let (z, x, y) = (c / (xs * ys), c / ys % xs, c % ys);
+                    takes(t, z) == x && ends(t, x) == y
+                })
+            };
+            let types = (0..types).map(|t| rat_int(shows(t) as i64));
+            types.chain(spare.iter().map(|&k| rat_int(if k == i { room } else { 0 }))).collect()
+        })
+        .collect();
+    let b: Vec<Rational> = rules.iter().map(|r| r.2.clone()).collect();
     let gain: Vec<Rational> =
         (0..types).map(|t| (0..xs).map(|x| &effect[x][ends(t, x)]).sum()).collect();
     let model = |shares: &[Rational]| -> Result<(Rational, Diagram)> {
@@ -447,15 +482,24 @@ pub fn bounds(data: &Arrow, effect: &[Vec<Rational>]) -> Result<Bounds> {
             .with(&outcome, &[&treatment.name(), &name], &rows(xs, ys, &ends))?;
         Ok((value, diagram))
     };
-    let costs: Vec<Rational> = gain.iter().map(|g| -g).collect();
-    match (minimise(a.clone(), &b, &gain), minimise(a, &b, &costs)) {
+    let free = || spare.iter().map(|_| rat_zero());
+    let gains: Vec<Rational> = gain.iter().cloned().chain(free()).collect();
+    let costs: Vec<Rational> = gains.iter().map(|g| -g).collect();
+    match (minimise(a.clone(), &b, &gains), minimise(a, &b, &costs)) {
         (Solution::Best { x: least, .. }, Solution::Best { x: most, .. }) => {
             let ((low, low_model), (high, high_model)) = (model(&least)?, model(&most)?);
             Ok(Bounds::Between { low, high, low_model, high_model })
         }
         (Solution::Impossible { multipliers }, _) | (_, Solution::Impossible { multipliers }) => {
             let excess = multipliers.iter().zip(&b).map(|(m, b)| m * b).sum();
-            let weights = multipliers.chunks(xs * ys).map(<[Rational]>::to_vec).collect();
+            // Any chances within the limits give at least this much.
+            let mut weights = vec![vec![rat_zero(); xs * ys]; zs];
+            for (m, (cell, ..)) in multipliers.iter().zip(&rules) {
+                match cell {
+                    Some(c) => weights[c / (xs * ys)][c % (xs * ys)] += m,
+                    None => weights[0].iter_mut().for_each(|w| *w += m),
+                }
+            }
             Ok(Bounds::Refuted { weights, excess })
         }
     }

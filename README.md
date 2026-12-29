@@ -6,9 +6,9 @@ point here is to make it something you can run. Answers are exact and can show
 their working.
 
 - **`iprob`**, the library: spaces and arrows, hypothesis tests, comparison of
-  experiments, causal diagrams, classes of models, events, conditioning, best
-  linear predictors, stochastic kernels, martingales, stopping times and the Doob decomposition on
-  finite spaces. Exact fractions throughout, plus a fast sampling engine that
+  experiments, intervals and tests from counts, causal diagrams, classes of models,
+  events, conditioning, best linear predictors, stochastic kernels, martingales,
+  stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
   reports its own error.
 - **`iprob-train`**: linear regression, ridge, naive Bayes, Markov chains and
   decision trees, trained in exact fractions. The same request always gives the
@@ -95,8 +95,36 @@ combination of the data that gives it away.
 back-door criterion, so `None` means that adjusting will not do, not that the
 effect cannot be found in another way.
 
-All of this takes the data to be the true distribution. Frequencies from a small
-sample are not, and the ranges above do not yet allow for that.
+`adjust` and `bounds` take the data to be the true distribution. For counts from a
+sample, use `adjusted_effect` and `effect_bounds` below.
+
+## How sure a sample makes you
+
+`Counts` holds how often each thing was seen. What is said about it holds for any
+sample size, not only for large ones:
+
+- `proportion` gives an interval for a chance (Clopper and Pearson).
+- `fisher` tests whether the rows of a table, of any shape, differ by more than luck.
+- `adjusted_effect` and `effect_bounds` give the range of a causal effect, with the
+  sampling error included.
+
+You choose how often an interval may miss the truth, and it misses at most that
+often. For small samples, the tests confirm this by adding up every possible sample.
+
+In `cargo run --release --example how_sure`, the drug from above gains 15 points:
+
+| patients | severity recorded | only a lottery |
+|---|---|---|
+| 1,600 | +2.7 to +26.1 | -41.9 to +36.2 |
+| 16,000 | +11.3 to +18.6 | -35.8 to +29.9 |
+| 1,600,000 | +14.6 to +15.4 | -33.3 to +27.3 |
+
+More patients close the first range, but not the second. What is missing there is
+not patients, but knowing how severe the cases were.
+
+The causal ranges are cautious: they share the allowed misses among all the chances
+involved, so they are wider than they need to be. All of this needs independent
+draws, and the causal ranges need the right diagram, which no data can check.
 
 ## Classes of models
 

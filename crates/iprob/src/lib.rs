@@ -16,6 +16,7 @@
 //! hypothesis tests, sufficient statistics and the comparison of experiments out
 //! of those arrows, and [`causal`] keeps a diagram of them that can be edited, to
 //! ask what would happen if. [`classes`] looks at all models of one shape at once.
+//! [`counts`] says how sure a sample can make you of any of this.
 //!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
@@ -35,6 +36,7 @@ pub mod arrow;
 pub mod case;
 pub mod causal;
 pub mod classes;
+pub mod counts;
 pub mod decide;
 pub mod explain;
 mod linear;
@@ -43,6 +45,7 @@ pub mod sample;
 pub use arrow::{Arrow, Inverse, Space};
 pub use causal::{adjust, bounds, Bounds, Diagram};
 pub use classes::{Containment, Independence, ModelClass};
+pub use counts::{adjusted_effect, effect_bounds, fisher, proportion, Counts, Interval};
 pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};
 pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
