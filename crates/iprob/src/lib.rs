@@ -49,6 +49,7 @@
 #![forbid(unsafe_code)]
 
 pub mod arrow;
+pub mod bits;
 pub mod candidates;
 pub mod case;
 pub mod causal;
@@ -76,6 +77,7 @@ pub mod sample;
 pub mod sketch;
 
 pub use arrow::{Arrow, Inverse, Space};
+pub use bits::{Assumption, Bits, Gap};
 pub use candidates::{Candidates, Shape};
 pub use causal::{adjust, bounds, Bounds, Diagram};
 pub use change::{change, reweigh, Change};

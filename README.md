@@ -498,6 +498,39 @@ kind. The arrows are what training chooses.
 mood. Exercise -> sleep -> mood and exercise <- sleep -> mood turn out to be the
 same class: looking cannot tell them apart, but making everyone exercise could.
 
+### How far off, and where
+
+`fit` finds the nearest model of a class. `gap` says how near that is, and where the
+distance comes from: one part for each thing that the class takes for granted.
+`cargo run --example where_it_fails` tries three shapes on made-up data, in which exercise
+helps sleep, and both help the mood:
+
+```text
+no links: 0.1685 bits from the data
+  0.0693 bits against: sleep and exercise are independent
+  0.0582 bits against: mood and sleep are independent given exercise
+  0.0410 bits against: mood and exercise are independent
+
+exercise -> sleep -> mood: 0.0160 bits from the data
+  0.0160 bits against: mood and exercise are independent given sleep
+
+all links: 0.0000 bits from the data
+```
+
+The distance is the relative entropy: how much each draw counts against the model, on
+average. It has logarithms in it, but `Bits` keeps them as they are, so sums and
+comparisons are exact.
+
+- The parts always add up to the distance. How it is shared out depends on the order of the
+  variables.
+- Here the way from the data to the chain and on to no links is exactly as long as the
+  direct way, as in the theorem of Pythagoras. That holds if any two causes of a variable
+  are linked themselves, and no arrow is shared. Otherwise it can fail.
+- `Change::bits` gives the distance between any two distributions. Seen through an arrow, it
+  never grows.
+- In a sample, a gap is seldom exactly 0, even if the class is right. `gap` does not say
+  whether one is more than luck.
+
 ### One rule in many places
 
 Variables can share an arrow. Then there is one rule to learn, from every place it is
