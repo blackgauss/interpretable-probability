@@ -154,6 +154,26 @@ two explain some of the same growth, and their sizes add up to more than there i
 answer then says which parts overlap. `overlap` finds out whether that can happen at all:
 for two pieces of information, it cannot exactly when they are independent.
 
+### Do the causes add up?
+
+`order` asks the same about an arrow. If the chances are sums of terms that each look at
+one cause, the causes add up and the order is 1. If some have to be looked at in pairs, it
+is 2, and so on. It names the causes that act together, and says how much that does.
+
+The order is how much you have to know. In `cargo run --example do_causes_interact`, half of
+all visits are on a mobile and half are in the evening, and the chance of a click is
+
+| if these two | site of order 1 | site of order 2 |
+|---|---|---|
+| have nothing in common | 7/20 | 2/5 |
+| always go together | 7/20 | 9/20 |
+| never do | 7/20 | 7/20 |
+
+Arrows whose causes add up can follow one another, and the causes still add up. The order
+belongs to the arrow, however common each input is. It is exact, so in a table filled from
+counts luck alone makes nearly everything interact: look at the size as well. And it is
+about chances: logistic regression adds up the logarithms of odds, which is not the same.
+
 ### Another crowd
 
 `change(&from, &to)` is the change of measure between two distributions: how many times
