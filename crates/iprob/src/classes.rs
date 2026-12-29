@@ -23,11 +23,15 @@
 //! assert_eq!(broken.to_string(), "c and a are independent given b");
 //! ```
 //!
+//! One arrow can also be used in many places, with [`ModelClass::with_same`]. Then
+//! there is one rule to learn, from all those places at once, and it can be carried
+//! to a class with more of them. A Markov chain is [`ModelClass::chain`].
+//!
 //! All variables here are seen, and an arrow may be anything. Classes with hidden
-//! variables, or with arrows that share parameters, are not covered.
+//! variables are not covered.
 
 use crate::causal::{conditional, Diagram};
-use crate::{rat_zero, Arrow, Error, Rational, Result, Space};
+use crate::{rat_int, rat_zero, Arrow, Error, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use std::collections::BTreeSet;
@@ -38,6 +42,8 @@ use std::fmt;
 pub struct ModelClass {
     /// One member of the class, for its shape.
     shape: Diagram,
+    /// For each variable, the first one that is made by the same arrow.
+    same: Vec<usize>,
 }
 
 /// Two variables that tell nothing about each other once some others are known.
@@ -77,6 +83,52 @@ impl Independence {
     }
 }
 
+/// Something that is true of every model in a class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rule {
+    /// Two variables are independent once some others are known.
+    Independent(Independence),
+    /// One variable depends on some others just as another does on its own.
+    Same {
+        /// A variable, and those that it is looked at given.
+        first: (String, Vec<String>),
+        /// The other, given as many, which play the same parts in this order.
+        second: (String, Vec<String>),
+    },
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let given = |(what, from): &(String, Vec<String>)| match from.is_empty() {
+            true => what.clone(),
+            false => format!("{what} given {}", from.join(" and ")),
+        };
+        match self {
+            Rule::Independent(i) => i.fmt(f),
+            Rule::Same { first, second } => write!(f, "{} behaves as {}", given(second), given(first)),
+        }
+    }
+}
+
+impl Rule {
+    /// Whether it holds in a model, exactly.
+    pub fn holds(&self, model: &Diagram) -> Result<bool> {
+        let given = |(what, from): &(String, Vec<String>)| {
+            model.conditional(&from.iter().map(String::as_str).collect::<Vec<_>>(), &[what])
+        };
+        match self {
+            Rule::Independent(i) => i.holds(model),
+            Rule::Same { first, second } => {
+                let (x, y) = (given(first)?, given(second)?);
+                // Where the known values are impossible, nothing is claimed.
+                let seen = |k: &usize| !x.impossible.contains(k) && !y.impossible.contains(k);
+                Ok(x.arrow.source().size() == y.arrow.source().size()
+                    && (0..x.arrow.source().size()).filter(seen).all(|k| x.arrow.at(k) == y.arrow.at(k)))
+            }
+        }
+    }
+}
+
 /// Whether one class can say everything another can.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Containment {
@@ -86,10 +138,14 @@ pub enum Containment {
     /// It cannot.
     No {
         /// Something true of every model in the first class.
-        broken: Independence,
+        broken: Rule,
         /// A model of the other class in which it is false.
         witness: Diagram,
     },
+    /// Not known. No model of the other class was found that this one cannot
+    /// express, but nothing rules one out either. This is to be expected only when
+    /// arrows are shared.
+    Unsettled,
 }
 
 impl ModelClass {
@@ -114,7 +170,51 @@ impl ModelClass {
             return Err(Error::Malformed(format!("the table of `{}` would be too large", space.name())));
         }
         let even = Arrow::uniform(space)?.at(0).to_vec();
-        Ok(Self { shape: self.shape.with(space, causes, &vec![even; cases])? })
+        let same = self.same.iter().copied().chain([self.same.len()]).collect();
+        Ok(Self { shape: self.shape.with(space, causes, &vec![even; cases])?, same })
+    }
+
+    /// The class with one more variable, made by the same arrow as the variable
+    /// `like`. The causes stand in the same order as those of `like`, and each has
+    /// the same values as its counterpart.
+    pub fn with_same(&self, space: &Space, causes: &[&str], like: &str) -> Result<Self> {
+        let mut out = self.with(space, causes)?;
+        let of = |class: &ModelClass, name: &str| class.shape.variables.iter().position(|v| v.space.name() == name);
+        let like_at = of(self, like).ok_or_else(|| Error::Malformed(format!("there is no variable `{like}`")))?;
+        let values = |at: usize| -> Vec<Vec<String>> {
+            let variables = &out.shape.variables;
+            let parts = variables[at].causes.iter().copied().chain([at]);
+            parts.map(|v| &variables[v].space).map(|s| (0..s.size()).map(|i| s.label(i)).collect()).collect()
+        };
+        let new = self.same.len();
+        if values(like_at) != values(new) {
+            return Err(Error::Malformed(format!(
+                "`{}` and `{like}`, or their causes, have different values, so one arrow cannot make both",
+                space.name()
+            )));
+        }
+        out.same[new] = self.same[like_at];
+        Ok(out)
+    }
+
+    /// Markov chains: `length` variables with the values of `state`, called after it
+    /// with numbers from 1. Each is made from the one before, always by the same
+    /// arrow.
+    pub fn chain(state: &Space, length: usize) -> Result<Self> {
+        if state.factors() != 1 {
+            return Err(Error::Malformed("the state of a chain has one factor".into()));
+        }
+        let labels: Vec<String> = (0..state.size()).map(|i| state.label(i)).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let name = |k: usize| format!("{} {k}", state.name());
+        (1..=length).try_fold(Self::new(), |class, k| {
+            let step = Space::new(&name(k), &labels)?;
+            match k {
+                1 => class.with(&step, &[]),
+                2 => class.with(&step, &[&name(1)]),
+                _ => class.with_same(&step, &[&name(k - 1)], &name(2)),
+            }
+        })
     }
 
     /// The class of all models with the shape of this one.
@@ -129,14 +229,15 @@ impl ModelClass {
         self.shape.causes()
     }
 
-    /// How many numbers have to be chosen to pick a model.
+    /// How many numbers have to be chosen to pick a model. A shared arrow counts
+    /// once.
     pub fn parameters(&self) -> usize {
-        self.shape.variables.iter().map(|v| v.arrow.source().size() * (v.space.size() - 1)).sum()
+        let first = self.shape.variables.iter().enumerate().filter(|(at, _)| self.same[*at] == *at);
+        first.map(|(_, v)| v.arrow.source().size() * (v.space.size() - 1)).sum()
     }
 
-    /// What every model of the class has in common: each variable is independent
-    /// of the earlier ones it is not made from, given those it is. Everything else
-    /// that they share follows from these.
+    /// Each variable is independent of the earlier ones it is not made from, given
+    /// those it is. This is true of every model of the class.
     pub fn independences(&self) -> Vec<Independence> {
         let mut out = vec![];
         for (at, v) in self.shape.variables.iter().enumerate() {
@@ -151,40 +252,141 @@ impl ModelClass {
         out
     }
 
-    /// Make each variable by `given`, which answers "this variable, given those".
-    fn choose(&self, given: impl Fn(&[&str], &str) -> Result<Arrow>) -> Result<Diagram> {
+    /// What every model of the class has in common: its [`independences`], and which
+    /// variables are made alike. A distribution belongs to the class exactly when it
+    /// obeys these.
+    ///
+    /// [`independences`]: ModelClass::independences
+    pub fn rules(&self) -> Vec<Rule> {
         let causes = self.causes();
-        self.shape.variables.iter().zip(&causes).try_fold(Diagram::new(), |model, (v, (name, causes))| {
+        let shared = self.same.iter().enumerate().filter(|(at, first)| at != *first);
+        let same = shared.map(|(at, &first)| Rule::Same { first: causes[first].clone(), second: causes[at].clone() });
+        self.independences().into_iter().map(Rule::Independent).chain(same).collect()
+    }
+
+    /// The model with these rows for each variable.
+    fn make(&self, rows: impl Fn(usize) -> Result<Vec<Vec<Rational>>>) -> Result<Diagram> {
+        self.causes().iter().enumerate().try_fold(Diagram::new(), |model, (at, (_, causes))| {
             let causes: Vec<&str> = causes.iter().map(String::as_str).collect();
-            let arrow = given(&causes, name)?;
-            if arrow.target() != &v.space || arrow.source() != v.arrow.source() {
-                return Err(Error::Malformed(format!("`{name}` or its causes have other values here")));
-            }
-            model.with(&v.space, &causes, arrow.kernel().rows())
+            model.with(&self.shape.variables[at].space, &causes, &rows(at)?)
         })
+    }
+
+    /// The likeliest model, given how often each variable had each value with each
+    /// value of its causes. Places with the same arrow are added up. Where the
+    /// causes never had some value, the row is the variable's overall distribution.
+    fn likeliest(&self, mut often: Vec<Vec<Rational>>) -> Result<Diagram> {
+        for at in 0..often.len() {
+            if self.same[at] != at {
+                let more = std::mem::take(&mut often[at]);
+                often[self.same[at]].iter_mut().zip(more).for_each(|(o, m)| *o += m);
+            }
+        }
+        let made = |at: usize| {
+            let (v, often) = (&self.shape.variables[at], &often[at]);
+            let total: Rational = often.iter().sum();
+            if total == rat_zero() {
+                return Err(Error::Malformed(format!("nothing shows how `{}` is made", v.space.name())));
+            }
+            let shares: Vec<Rational> = often.iter().map(|o| o / &total).collect();
+            Ok(Some(conditional(&shares, v.arrow.source(), &v.space)?.arrow.kernel().rows().to_vec()))
+        };
+        let own = |at: usize| if self.same[at] == at { made(at) } else { Ok(None) };
+        let rows: Vec<_> = (0..self.same.len()).map(own).collect::<Result<_>>()?;
+        self.make(|at| Ok(rows[self.same[at]].clone().expect("the first of its kind")))
     }
 
     /// The model of this class that fits a distribution best: the one under which
     /// data with these frequencies are most likely. Each variable is simply read
-    /// off given its causes. If the class can express the distribution, the model
-    /// has exactly that distribution.
+    /// off given its causes, on average over the places where an arrow is shared. If
+    /// the class can express the distribution, the model has exactly that
+    /// distribution.
     pub fn fit(&self, data: &Arrow) -> Result<Diagram> {
         data.measure()?; // a distribution, not an arrow from somewhere
         let space = data.target();
-        self.choose(|causes, name| {
+        let causes = self.causes();
+        let often = causes.iter().zip(&self.shape.variables).map(|((name, causes), v)| {
             let picks: Vec<usize> =
-                causes.iter().copied().chain([name]).map(|n| space.factor(n)).collect::<Result<_>>()?;
-            let part = |picks: &[usize]| Arrow::wires(space, picks).map(|w| w.target().clone());
-            let joint = data.then(&Arrow::wires(space, &picks)?)?;
-            let (known, target) = (part(&picks[..causes.len()])?, part(&picks[causes.len()..])?);
-            Ok(conditional(joint.at(0), &known, &target)?.arrow)
-        })
+                causes.iter().chain([name]).map(|n| space.factor(n)).collect::<Result<_>>()?;
+            let part = Arrow::wires(space, &picks)?;
+            if *part.target() != v.arrow.source().times(&v.space) {
+                return Err(Error::Malformed(format!("`{name}` or its causes have other values here")));
+            }
+            Ok(data.then(&part)?.at(0).to_vec())
+        });
+        self.likeliest(often.collect::<Result<_>>()?)
     }
 
     /// The model of this class closest to a model of another shape, as in
     /// [`ModelClass::fit`]. If this class contains the other, nothing is lost.
     pub fn express(&self, model: &Diagram) -> Result<Diagram> {
-        self.choose(|causes, name| Ok(model.conditional(causes, &[name])?.arrow))
+        let causes = self.causes();
+        let often = causes.iter().zip(&self.shape.variables).map(|((name, causes), v)| {
+            let names: Vec<&str> = causes.iter().chain([name]).map(String::as_str).collect();
+            let joint = model.joint(&names)?;
+            if *joint.target() != v.arrow.source().times(&v.space) {
+                return Err(Error::Malformed(format!("`{name}` or its causes have other values here")));
+            }
+            Ok(joint.at(0).to_vec())
+        });
+        self.likeliest(often.collect::<Result<_>>()?)
+    }
+
+    /// The likeliest model given cases one by one. A case lists the values of the
+    /// variables, as numbers from 0, in the order of the class. It may stop early, as
+    /// a short sequence does.
+    ///
+    /// `extra` is added to every count, so with more than 0 nothing is held to be
+    /// impossible. A row that still has no counts is uniform.
+    pub fn learn(&self, cases: &[Vec<usize>], extra: &Rational) -> Result<Diagram> {
+        if *extra < rat_zero() {
+            return Err(Error::Malformed("the extra counts must not be negative".into()));
+        }
+        let variables = &self.shape.variables;
+        let mut counts: Vec<Vec<i64>> = (0..variables.len())
+            .map(|at| if self.same[at] == at { vec![0; variables[at].arrow.source().size() * variables[at].space.size()] } else { vec![] })
+            .collect();
+        for case in cases {
+            let fits = case.len() <= variables.len() && case.iter().zip(variables).all(|(&x, v)| x < v.space.size());
+            if !fits {
+                return Err(Error::Malformed(format!("the case {case:?} does not fit the variables")));
+            }
+            for (at, &value) in case.iter().enumerate() {
+                let v = &variables[at];
+                let row = v.causes.iter().fold(0, |k, &c| k * variables[c].space.size() + case[c]);
+                counts[self.same[at]][row * v.space.size() + value] += 1;
+            }
+        }
+        let rows: Vec<Vec<Vec<Rational>>> = counts
+            .iter()
+            .zip(variables)
+            .map(|(counts, v)| {
+                let row = |row: &[i64]| {
+                    let row: Vec<Rational> = row.iter().map(|&c| rat_int(c) + extra).collect();
+                    let total: Rational = row.iter().sum();
+                    if total == rat_zero() {
+                        return vec![rat_int(1) / rat_int(row.len() as i64); row.len()];
+                    }
+                    row.iter().map(|c| c / &total).collect()
+                };
+                counts.chunks(v.space.size()).map(row).collect()
+            })
+            .collect();
+        self.make(|at| Ok(rows[self.same[at]].clone()))
+    }
+
+    /// The model of this class that uses the arrows of another: what was learned on
+    /// short sequences, say, applied to long ones. Each variable takes the arrow of
+    /// the variable with the same name, or of the first one that shares its arrow.
+    pub fn carry(&self, learned: &Diagram) -> Result<Diagram> {
+        self.make(|at| {
+            let v = &self.shape.variables[self.same[at]];
+            let found = learned.variables.iter().find(|l| l.space == v.space && l.arrow.source() == v.arrow.source());
+            let found = found.ok_or_else(|| {
+                Error::Malformed(format!("no arrow to `{}` from the same causes was learned", v.space.name()))
+            })?;
+            Ok(found.arrow.kernel().rows().to_vec())
+        })
     }
 
     /// The variables in order of name, for comparing two classes.
@@ -202,55 +404,100 @@ impl ModelClass {
 
     /// Whether every distribution that `other` can produce, this class can too.
     ///
-    /// It can exactly when the shape of `other` guarantees everything that the
-    /// models of this class have in common. Otherwise the answer comes with a model
-    /// that breaks one of those rules, found by trying numbers.
+    /// It can exactly when every model of `other` obeys the [`ModelClass::rules`] of
+    /// this class. If the shape of `other` guarantees them, the answer is yes.
+    /// Otherwise, models of `other` with arbitrary numbers are tried, and one that
+    /// breaks a rule proves that the answer is no. Without shared arrows nearly every
+    /// one does.
     pub fn contains(&self, other: &ModelClass) -> Result<Containment> {
         self.alike(other)?;
-        for rule in self.independences() {
-            let given: Vec<&str> = rule.given.iter().map(String::as_str).collect();
-            if !other.shape.separated(&rule.a, &rule.b, &given)? {
-                let witness = other.breaking(&rule)?;
-                return Ok(Containment::No { broken: rule, witness });
+        let mut open = vec![];
+        for rule in self.rules() {
+            if !other.guarantees(&rule)? {
+                open.push(rule);
             }
         }
-        Ok(Containment::Yes)
+        if open.is_empty() {
+            return Ok(Containment::Yes);
+        }
+        for seed in 0..20 {
+            let witness = other.any(&mut ChaCha8Rng::seed_from_u64(seed))?;
+            for broken in &open {
+                if !broken.holds(&witness)? {
+                    return Ok(Containment::No { broken: broken.clone(), witness });
+                }
+            }
+        }
+        Ok(Containment::Unsettled)
     }
 
-    /// A model of this class in which the rule is false. Nearly all of them are,
-    /// if the shape does not guarantee it.
-    fn breaking(&self, rule: &Independence) -> Result<Diagram> {
-        for seed in 0..100 {
-            let g = &mut ChaCha8Rng::seed_from_u64(seed);
-            let model = self.any(g)?;
-            if !rule.holds(&model)? {
-                return Ok(model);
+    /// Whether the shape and the shared arrows of this class make a rule true,
+    /// whatever the numbers. `false` means that they do not show it.
+    fn guarantees(&self, rule: &Rule) -> Result<bool> {
+        match rule {
+            Rule::Independent(i) => {
+                let given: Vec<&str> = i.given.iter().map(String::as_str).collect();
+                self.shape.separated(&i.a, &i.b, &given)
+            }
+            Rule::Same { first, second } => {
+                let (first, second) = (self.arrow_of(first)?, self.arrow_of(second)?);
+                Ok(first.is_some() && first == second)
             }
         }
-        Err(Error::Malformed(format!("found no model in which it is false that {rule}")))
+    }
+
+    /// Which arrow says how a variable depends on those in `from`, and which of them
+    /// it uses for each of its causes. There is one if `from` has all causes of the
+    /// variable, and the others in it add nothing.
+    fn arrow_of(&self, (what, from): &(String, Vec<String>)) -> Result<Option<(usize, Vec<usize>)>> {
+        let all = self.causes();
+        let at = all.iter().position(|(name, _)| name == what).expect("the same variables");
+        let causes = &all[at].1;
+        let places: Option<Vec<usize>> = causes.iter().map(|c| from.iter().position(|f| f == c)).collect();
+        let given: Vec<&str> = causes.iter().map(String::as_str).collect();
+        for other in from.iter().filter(|f| !causes.contains(f)) {
+            if !self.shape.separated(what, other, &given)? {
+                return Ok(None);
+            }
+        }
+        Ok(places.map(|p| (self.same[at], p)))
     }
 
     /// A model with small arbitrary numbers, none of them 0.
     fn any(&self, g: &mut ChaCha8Rng) -> Result<Diagram> {
-        self.shape.variables.iter().try_fold(Diagram::new(), |model, v| {
-            let causes: Vec<String> = v.causes.iter().map(|&c| self.shape.variables[c].space.name()).collect();
-            let rows: Vec<Vec<Rational>> = (0..v.arrow.source().size())
-                .map(|_| {
+        let rows: Vec<Vec<Vec<Rational>>> = self
+            .shape
+            .variables
+            .iter()
+            .map(|v| {
+                let row = |_| {
                     let weights: Vec<i64> = (0..v.space.size()).map(|_| g.random_range(1..5)).collect();
                     let total: i64 = weights.iter().sum();
                     weights.into_iter().map(|w| Rational::new(w.into(), total.into())).collect()
-                })
-                .collect();
-            model.with(&v.space, &causes.iter().map(String::as_str).collect::<Vec<_>>(), &rows)
-        })
+                };
+                (0..v.arrow.source().size()).map(row).collect()
+            })
+            .collect();
+        self.make(|at| Ok(rows[self.same[at]].clone()))
     }
 
     /// Whether two shapes are the same class, so that looking, however long, cannot
     /// tell them apart. Setting a variable still can: see [`Diagram::set`]. It is so exactly when they join the same variables and
     /// have the same places where two causes that are not joined themselves meet
     /// (Verma and Pearl).
+    ///
+    /// If arrows are shared, that is not enough, and each class must contain the
+    /// other. It is an error if that cannot be settled.
     pub fn equivalent(&self, other: &ModelClass) -> Result<bool> {
         self.alike(other)?;
+        let shares = |m: &ModelClass| m.same.iter().enumerate().any(|(at, &first)| at != first);
+        if shares(self) || shares(other) {
+            return match (self.contains(other)?, other.contains(self)?) {
+                (Containment::No { .. }, _) | (_, Containment::No { .. }) => Ok(false),
+                (Containment::Yes, Containment::Yes) => Ok(true),
+                _ => Err(Error::Malformed("whether these are the same class is not settled".into())),
+            };
+        }
         Ok(self.pattern() == other.pattern())
     }
 
@@ -332,6 +579,7 @@ mod tests {
                 assert!(!same(&big.express(&witness).unwrap(), &witness));
                 false
             }
+            Containment::Unsettled => panic!("{:?} in {:?}", small.causes(), big.causes()),
         }
     }
 
@@ -413,6 +661,169 @@ mod tests {
             let again = m.fit(&best.joint(&NAMES[..4]).unwrap()).unwrap();
             assert_eq!(again.joint(&NAMES[..4]).unwrap(), best.joint(&NAMES[..4]).unwrap());
         }
+    }
+
+    /// Shapes on variables with two values each, some made by the same arrow.
+    fn sharing(g: &mut ChaCha8Rng, n: usize) -> ModelClass {
+        let two = |v: usize| Space::numbered(NAMES[v], 2).unwrap();
+        let mut order: Vec<usize> = (0..n).collect();
+        (0..n).for_each(|i| order.swap(i, g.random_range(i..n)));
+        let mut out = ModelClass::new();
+        for at in 0..n {
+            let causes: Vec<&str> = order[..at].iter().filter(|_| g.random_range(0..5) < 2).map(|&c| NAMES[c]).collect();
+            let like = order[..at].iter().map(|&v| NAMES[v]).find(|like| {
+                out.with_same(&two(order[at]), &causes, like).is_ok() && g.random_range(0..4) > 0
+            });
+            out = match like {
+                Some(like) => out.with_same(&two(order[at]), &causes, like).unwrap(),
+                None => out.with(&two(order[at]), &causes).unwrap(),
+            };
+        }
+        out
+    }
+
+    #[test]
+    fn classes_with_shared_arrows_are_compared_with_proof() {
+        let g = &mut rng(24);
+        let (mut yes, mut no, mut open) = (0, 0, 0);
+        for _ in 0..600 {
+            let (x, y) = (sharing(g, 3), sharing(g, 3));
+            if x.contains(&y).unwrap() == Containment::Unsettled {
+                open += 1;
+                continue;
+            }
+            if checked(&x, &y, g) { yes += 1 } else { no += 1 }
+        }
+        assert!(yes > 30 && no > 100 && open * 20 < yes + no, "{yes} yes, {no} no, {open} open");
+    }
+
+    /// A distribution is in the class exactly when it obeys the rules, and then
+    /// fitting gives it back.
+    #[test]
+    fn the_rules_are_all_that_a_class_demands() {
+        let g = &mut rng(25);
+        let (mut inside, mut outside) = (0, 0);
+        for _ in 0..200 {
+            let (x, y) = (sharing(g, 4), sharing(g, 4));
+            let model = y.any(g).unwrap();
+            let obeys = x.rules().iter().all(|r| r.holds(&model).unwrap());
+            let back = x.fit(&model.joint(&NAMES[..4]).unwrap()).unwrap();
+            assert_eq!(back.joint(&NAMES[..4]).unwrap(), x.express(&model).unwrap().joint(&NAMES[..4]).unwrap());
+            assert_eq!(obeys, back.joint(&NAMES[..4]).unwrap() == model.joint(&NAMES[..4]).unwrap());
+            if obeys { inside += 1 } else { outside += 1 }
+        }
+        assert!(inside > 5 && outside > 50, "{inside} inside, {outside} outside");
+    }
+
+    #[test]
+    fn the_shared_fit_is_the_likeliest() {
+        let g = &mut rng(26);
+        for _ in 0..60 {
+            let m = sharing(g, 4);
+            let all = (0..4).fold(Space::unit(), |s, v| s.times(&Space::numbered(NAMES[v], 2).unwrap()));
+            let data = random(g, &Space::unit(), &all);
+            let score = |model: &Diagram| -> f64 {
+                let q = model.joint(&NAMES[..4]).unwrap();
+                let terms = data.at(0).iter().zip(q.at(0)).filter(|(p, _)| **p != rat_zero());
+                terms.map(|(p, q)| rat_f64(p) * rat_f64(q).ln()).sum()
+            };
+            let best = m.fit(&data).unwrap();
+            for _ in 0..10 {
+                assert!(score(&m.any(g).unwrap()) <= score(&best) + 1e-12);
+            }
+        }
+    }
+
+    /// Learning from full cases is fitting their frequencies.
+    #[test]
+    fn learning_case_by_case_is_fitting_the_frequencies() {
+        let g = &mut rng(27);
+        for _ in 0..40 {
+            let m = sharing(g, 4);
+            let cases: Vec<Vec<usize>> =
+                (0..300).map(|_| (0..4).map(|_| g.random_range(0..2)).collect()).collect();
+            let names: Vec<String> = m.causes().into_iter().map(|c| c.0).collect();
+            let all = names.iter().fold(Space::unit(), |s, n| s.times(&Space::numbered(n, 2).unwrap()));
+            let mut often = vec![0; 16];
+            cases.iter().for_each(|c| often[c.iter().fold(0, |k, x| k * 2 + x)] += 1);
+            let data = crate::Counts::drawn(&all, &often).unwrap().frequencies().unwrap();
+            assert_eq!(m.learn(&cases, &rat_zero()).unwrap(), m.fit(&data).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_rule_learned_on_short_chains_works_on_long_ones() {
+        let state = Space::numbered("s", 2).unwrap();
+        let chain = |n| ModelClass::chain(&state, n).unwrap();
+        assert_eq!(chain(3).parameters(), 1 + 2);
+        assert_eq!(chain(30).parameters(), 1 + 2);
+        // 0 to 0 three times and 0 to 1 twice, so 3/5; 1 always goes back
+        let cases = [vec![0, 0, 0, 1], vec![0, 1, 0], vec![1, 0, 0], vec![0]];
+        let short = chain(4).learn(&cases, &rat_zero()).unwrap();
+        let long = chain(20).carry(&short).unwrap();
+        let mut p = Rational::new(3.into(), 4.into());
+        for k in 1..=20 {
+            assert_eq!(long.joint(&[&format!("s {k}")]).unwrap().at(0)[0], p);
+            p = &p * Rational::new(3.into(), 5.into()) + (rat_int(1) - &p);
+        }
+        assert!(chain(4).learn(&[vec![0; 5]], &rat_zero()).is_err());
+        assert!(chain(4).learn(&[vec![2]], &rat_zero()).is_err());
+        assert!(chain(4).learn(&[], &rat_int(-1)).is_err());
+        assert!(chain(2).carry(&chain(1).learn(&[], &rat_zero()).unwrap()).is_err());
+        let half = Rational::new(1.into(), 2.into());
+        assert_eq!(chain(2).learn(&[], &rat_zero()).unwrap().joint(&["s 2"]).unwrap().at(0)[0], half);
+    }
+
+    /// Without sharing, both directions of a chain are the same class. One rule for
+    /// all steps tells them apart, from three variables on.
+    #[test]
+    fn a_shared_rule_gives_time_a_direction() {
+        let s = |v: usize| Space::numbered(NAMES[v], 2).unwrap();
+        let chain = |order: Vec<usize>, shared: bool| {
+            order.windows(2).enumerate().fold(ModelClass::new().with(&s(order[0]), &[]).unwrap(), |m, (i, w)| {
+                let causes = [NAMES[w[0]]];
+                match shared && i > 0 {
+                    true => m.with_same(&s(w[1]), &causes, NAMES[order[1]]).unwrap(),
+                    false => m.with(&s(w[1]), &causes).unwrap(),
+                }
+            })
+        };
+        for n in 2..=4 {
+            let (forwards, backwards) = ((0..n).collect::<Vec<_>>(), (0..n).rev().collect::<Vec<_>>());
+            assert!(chain(forwards.clone(), false).equivalent(&chain(backwards.clone(), false)).unwrap());
+            let same = chain(forwards.clone(), true).equivalent(&chain(backwards, true)).unwrap();
+            assert_eq!(same, n == 2);
+            assert!(chain(forwards.clone(), false).contains(&chain(forwards, true)).unwrap() == Containment::Yes);
+        }
+    }
+
+    /// Two pairs made alike, told in either direction. These are the same class, but
+    /// that takes Bayes' rule, not only the shapes, so it is left open.
+    #[test]
+    fn what_the_shapes_do_not_show_is_left_open() {
+        let s = |v: usize| Space::numbered(NAMES[v], 2).unwrap();
+        let pairs = |x: [usize; 2], y: [usize; 2]| {
+            let first = ModelClass::new().with(&s(x[0]), &[]).unwrap().with(&s(x[1]), &[NAMES[x[0]]]).unwrap();
+            let second = first.with_same(&s(y[0]), &[], NAMES[x[0]]).unwrap();
+            second.with_same(&s(y[1]), &[NAMES[y[0]]], NAMES[x[1]]).unwrap()
+        };
+        let (there, back) = (pairs([0, 1], [2, 3]), pairs([1, 0], [3, 2]));
+        assert_eq!(there.contains(&back).unwrap(), Containment::Unsettled);
+        assert!(there.equivalent(&back).unwrap_err().to_string().contains("not settled"));
+        let model = back.any(&mut rng(28)).unwrap();
+        let again = there.express(&model).unwrap();
+        assert_eq!(again.joint(&NAMES[..4]).unwrap(), model.joint(&NAMES[..4]).unwrap());
+    }
+
+    #[test]
+    fn only_arrows_between_the_same_values_can_be_shared() {
+        let m = ModelClass::new().with(&space(0), &[]).unwrap().with(&space(1), &["a"]).unwrap();
+        let c = Space::numbered("c", 3).unwrap();
+        assert!(m.with_same(&c, &["a"], "b").is_ok());
+        assert!(m.with_same(&c, &["b"], "b").unwrap_err().to_string().contains("different values"));
+        assert!(m.with_same(&c, &[], "b").is_err() && m.with_same(&c, &["a"], "a").is_err());
+        assert!(m.with_same(&c, &["a"], "z").is_err());
+        assert!(m.with_same(&Space::new("c", &["x", "y", "z"]).unwrap(), &["a"], "b").is_err());
     }
 
     /// The same class, and yet setting a variable gives different answers.

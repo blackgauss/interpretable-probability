@@ -66,8 +66,8 @@ be checked. `cargo run --example better_experiment` shows both kinds.
 
 These work on finite spaces and store whole tables, so they suit small models:
 an arrow may hold at most a million numbers. Continuous distributions and games
-are not here yet, and only naive Bayes among the trained models has been
-connected to the picture.
+are not here yet, and only naive Bayes and Markov chains among the trained models
+have been connected to the picture.
 
 ## What would happen if
 
@@ -144,9 +144,26 @@ kind. The arrows are what training chooses.
 mood. Exercise -> sleep -> mood and exercise <- sleep -> mood turn out to be the
 same class: looking cannot tell them apart, but making everyone exercise could.
 
+### One rule in many places
+
+Variables can share an arrow. Then there is one rule to learn, from every place it is
+used, and it can be carried to a class with more places. That is what a Markov chain
+is, and `iprob-train` learns exactly the same numbers. In
+`cargo run --example one_rule`:
+
+- `ModelClass::chain` with `learn` finds the rule for tomorrow's weather from records of
+  at most six days, and `carry` applies it to a month.
+- Three days can be told forwards or backwards. With a rule of its own for each step,
+  that is the same class, and no record can say which way time runs. With one rule for
+  all steps the classes differ, and records can, unless the chain has settled into a
+  state that looks the same both ways.
+
+With shared arrows there is no complete test for whether one class contains another.
+A yes or a no is still proved, but the answer can also be `Unsettled`.
+
 So far every variable has to be seen, and an arrow may be anything. Hidden Markov
-models, mixtures and neural networks need hidden variables or shared parameters,
-which are not covered yet.
+models and mixtures need hidden variables, and neural networks need arrows built from
+a few parameters. Neither is covered yet.
 
 ## Using it
 

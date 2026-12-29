@@ -44,7 +44,7 @@ pub mod sample;
 
 pub use arrow::{Arrow, Inverse, Space};
 pub use causal::{adjust, bounds, Bounds, Diagram};
-pub use classes::{Containment, Independence, ModelClass};
+pub use classes::{Containment, Independence, ModelClass, Rule};
 pub use counts::{adjusted_effect, effect_bounds, fisher, proportion, Counts, Interval};
 pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};
 pub use case::{answer_case, answer_file, Answer};
