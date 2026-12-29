@@ -90,8 +90,20 @@ impl Space {
         self.factors.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(" x ")
     }
 
+    /// Which factor has this name.
+    pub fn factor(&self, name: &str) -> Result<usize> {
+        let found = self.factors.iter().position(|f| f.0 == name);
+        found.ok_or_else(|| Error::Malformed(format!("`{}` has no factor `{name}`", self.name())))
+    }
+
+    /// The point with this label.
+    pub fn point(&self, label: &str) -> Result<usize> {
+        let found = (0..self.size()).find(|&i| self.label(i) == label);
+        found.ok_or_else(|| Error::Malformed(format!("`{}` has no point `{label}`", self.name())))
+    }
+
     /// Which point of each factor the point `i` is. The last factor varies fastest.
-    fn split(&self, mut i: usize) -> Vec<usize> {
+    pub(crate) fn split(&self, mut i: usize) -> Vec<usize> {
         let mut out = vec![0; self.factors.len()];
         for (slot, factor) in out.iter_mut().zip(&self.factors).rev() {
             *slot = i % factor.1.len();

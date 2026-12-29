@@ -6,8 +6,8 @@ point here is to make it something you can run. Answers are exact and can show
 their working.
 
 - **`iprob`**, the library: spaces and arrows, hypothesis tests, comparison of
-  experiments, events, conditioning, best linear predictors,
-  stochastic kernels, martingales, stopping times and the Doob decomposition on
+  experiments, causal diagrams, classes of models, events, conditioning, best
+  linear predictors, stochastic kernels, martingales, stopping times and the Doob decomposition on
   finite spaces. Exact fractions throughout, plus a fast sampling engine that
   reports its own error.
 - **`iprob-train`**: linear regression, ridge, naive Bayes, Markov chains and
@@ -65,9 +65,60 @@ The last two never answer with a bare yes or no: the result is a proof that can
 be checked. `cargo run --example better_experiment` shows both kinds.
 
 These work on finite spaces and store whole tables, so they suit small models:
-an arrow may hold at most a million numbers. Continuous distributions,
-interventions (for causal questions) and games are not here yet, and only naive
-Bayes among the trained models has been connected to the picture.
+an arrow may hold at most a million numbers. Continuous distributions and games
+are not here yet, and only naive Bayes among the trained models has been
+connected to the picture.
+
+## What would happen if
+
+A `Diagram` keeps its arrows apart instead of multiplying them out, so one of them
+can be replaced. That is the difference between seeing and doing: `conditional`
+looks at the cases where a variable had some value, `set` gives it that value.
+
+In `cargo run --example does_it_work`, a drug helps everyone but goes mostly to
+severe cases, so those who took it recover less often. The recovery rate rises by
+3/20 if everybody takes it instead of nobody, and what the data can say about that
+depends on what was recorded:
+
+| the data | the gain |
+|---|---|
+| severity was recorded: `adjustment` finds that this is enough, `adjust` uses it | exactly 3/20 |
+| it was not | between -447/800 and 353/800 |
+| it was not, but a lottery offered the drug: an instrument | between -33/100 and 27/100 |
+
+`bounds` gives such a range together with two models, one for each end. Both
+produce exactly the same data, which is why no method can do better without
+assuming more. If the instrument cannot be a valid one, it says so, with the
+combination of the data that gives it away.
+
+`separated` reads independence off the shape of a diagram. `adjustment` uses the
+back-door criterion, so `None` means that adjusting will not do, not that the
+effect cannot be found in another way.
+
+All of this takes the data to be the true distribution. Frequencies from a small
+sample are not, and the ranges above do not yet allow for that.
+
+## Classes of models
+
+A `ModelClass` is a shape: which variables there are, and what each is made from.
+Naive Bayes, Markov chains of a given length and Bayesian networks are all of this
+kind. The arrows are what training chooses.
+
+- `fit` chooses the arrows under which the data are likeliest, by reading off each
+  variable given its causes.
+- `contains` says whether one class can produce everything another can. If so,
+  `express` translates any model without changing its distribution. If not, the
+  answer is a rule that the first class always obeys, and a model of the second
+  that breaks it.
+- `equivalent` says whether two shapes are the same class.
+
+`cargo run --example same_model` compares three stories about exercise, sleep and
+mood. Exercise -> sleep -> mood and exercise <- sleep -> mood turn out to be the
+same class: looking cannot tell them apart, but making everyone exercise could.
+
+So far every variable has to be seen, and an arrow may be anything. Hidden Markov
+models, mixtures and neural networks need hidden variables or shared parameters,
+which are not covered yet.
 
 ## Using it
 

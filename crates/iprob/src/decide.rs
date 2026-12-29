@@ -6,7 +6,8 @@
 //! may be random, and what a rule does in each state is the experiment followed
 //! by the rule.
 
-use crate::{rat_int, rat_one, rat_zero, Arrow, Error, Rational, Result, Space};
+use crate::linear::{minimise, Solution};
+use crate::{rat_one, rat_zero, Arrow, Error, Rational, Result, Space};
 
 /// The most powerful test of the first state against the second that wrongly
 /// rejects the first with probability at most `level` (Neyman and Pearson).
@@ -126,15 +127,15 @@ pub fn compare(first: &Arrow, second: &Arrow) -> Result<Comparison> {
             b[s * out + z] = second.at(s)[z].clone();
         }
     }
-    match solve_nonnegative(a, b) {
-        Ok(g) => {
-            let rows: Vec<Vec<Rational>> = g.chunks(out).map(<[Rational]>::to_vec).collect();
+    match minimise(a, &b, &vec![rat_zero(); unknowns]) {
+        Solution::Best { x, .. } => {
+            let rows: Vec<Vec<Rational>> = x.chunks(out).map(<[Rational]>::to_vec).collect();
             Ok(Comparison::Imitates(Arrow::new(first.target(), second.target(), &rows)?))
         }
         // The multipliers of the first equations are the utilities: reporting z
         // in state s is worth u[s][z]. That they refute the equations says
         // exactly that `first` is worth less than reporting what `second` shows.
-        Err(multipliers) => {
+        Solution::Impossible { multipliers } => {
             let utility: Vec<Vec<Rational>> =
                 multipliers[..states * out].chunks(out).map(<[Rational]>::to_vec).collect();
             let prior = Arrow::uniform(first.source())?;
@@ -149,54 +150,6 @@ pub fn compare(first: &Arrow, second: &Arrow) -> Result<Comparison> {
 /// a decision in which throwing the rest away costs something.
 pub fn sufficient(model: &Arrow, statistic: &Arrow) -> Result<Comparison> {
     compare(&model.then(statistic)?, model)
-}
-
-/// `x >= 0` with `a x = b`, or multipliers `m` that show there is none: `m a <= 0`
-/// while `m b > 0`. The simplex method in exact fractions, choosing pivots by
-/// Bland's rule so that it always ends. Needs `b >= 0`.
-fn solve_nonnegative(
-    a: Vec<Vec<Rational>>,
-    b: Vec<Rational>,
-) -> std::result::Result<Vec<Rational>, Vec<Rational>> {
-    let (m, n) = (a.len(), a[0].len());
-    // One extra unknown per equation takes up what is missing; make them 0.
-    let mut rows: Vec<Vec<Rational>> = a;
-    for (i, (row, b)) in rows.iter_mut().zip(b).enumerate() {
-        row.extend((0..m).map(|k| rat_int((k == i) as i64)));
-        row.push(b);
-    }
-    let mut basis: Vec<usize> = (n..n + m).collect();
-    // What the total shortfall gains from each unknown, and minus the shortfall.
-    let mut cost: Vec<Rational> = (0..=n + m)
-        .map(|j| rat_int((n..n + m).contains(&j) as i64) - rows.iter().map(|r| &r[j]).sum::<Rational>())
-        .collect();
-    while let Some(enter) = (0..n + m).find(|&j| cost[j] < rat_zero()) {
-        let ratio = |i: usize| &rows[i][n + m] / &rows[i][enter];
-        let leave = (0..m)
-            .filter(|&i| rows[i][enter] > rat_zero())
-            .min_by(|&i, &k| ratio(i).cmp(&ratio(k)).then(basis[i].cmp(&basis[k])))
-            .expect("the shortfall cannot fall below 0");
-        let pivot = rows[leave][enter].clone();
-        rows[leave].iter_mut().for_each(|v| *v /= &pivot);
-        let row = rows[leave].clone();
-        let clear = |other: &mut Vec<Rational>| {
-            let factor = other[enter].clone();
-            if factor != rat_zero() {
-                other.iter_mut().zip(&row).filter(|(_, r)| **r != rat_zero()).for_each(|(v, r)| *v -= &factor * r);
-            }
-        };
-        rows.iter_mut().enumerate().filter(|(i, _)| *i != leave).for_each(|(_, r)| clear(r));
-        clear(&mut cost);
-        basis[leave] = enter;
-    }
-    if cost[n + m] < rat_zero() {
-        return Err((n..n + m).map(|j| rat_one() - &cost[j]).collect());
-    }
-    let mut x = vec![rat_zero(); n];
-    for (i, &j) in basis.iter().enumerate().filter(|(_, &j)| j < n) {
-        x[j] = rows[i][n + m].clone();
-    }
-    Ok(x)
 }
 
 #[cfg(test)]
