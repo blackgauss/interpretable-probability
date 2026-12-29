@@ -7,7 +7,7 @@ their working.
 
 - **`iprob`**, the library: spaces and arrows, hypothesis tests, comparison of
   experiments, intervals and tests from counts, causal diagrams, classes of models,
-  events, conditioning, best linear predictors, stochastic kernels, martingales,
+  hidden variables, events, conditioning, best linear predictors, stochastic kernels, martingales,
   stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
   reports its own error.
 - **`iprob-train`**: linear regression, ridge, naive Bayes, Markov chains and
@@ -161,9 +161,29 @@ is, and `iprob-train` learns exactly the same numbers. In
 With shared arrows there is no complete test for whether one class contains another.
 A yes or a no is still proved, but the answer can also be `Unsettled`.
 
-So far every variable has to be seen, and an arrow may be anything. Hidden Markov
-models and mixtures need hidden variables, and neural networks need arrows built from
-a few parameters. Neither is covered yet.
+### What nobody sees
+
+`hide` makes variables of a class invisible. `HiddenClass::mixture` has a hidden group
+behind the data, `HiddenClass::markov` a chain of hidden states behind a sequence.
+
+- `learn` searches from several starting points. It may miss the best model, so it
+  also reports a score that no model of any kind can pass.
+- `meaning` says whether the chances of what is seen settle what a hidden variable
+  means. If not, it gives a second model with exactly the same chances. If so, it has
+  checked Kruskal's condition, which proves that there is none. For most hidden Markov
+  models it answers `Unsettled`.
+- `given` infers the hidden values of one case, in exact fractions.
+
+In `cargo run --release --example hidden_groups`, two diseases are found from three
+signs of illness, and the signs settle them. With only two of the signs, another pair
+of diseases, as common as 46% and 54% instead of 30% and 70%, fits every record just
+as well.
+
+Learning uses decimals, unlike the rest, and the model it returns is rounded to
+fractions of about a millionth. The score is that of the rounded model.
+
+So far an arrow may be anything. Neural networks need arrows built from a few
+parameters, which are not covered yet.
 
 ## Using it
 

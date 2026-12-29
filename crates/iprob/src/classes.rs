@@ -27,8 +27,8 @@
 //! there is one rule to learn, from all those places at once, and it can be carried
 //! to a class with more of them. A Markov chain is [`ModelClass::chain`].
 //!
-//! All variables here are seen, and an arrow may be anything. Classes with hidden
-//! variables are not covered.
+//! All variables here are seen, and an arrow may be anything. For variables that
+//! nobody sees, hide them with [`ModelClass::hide`].
 
 use crate::causal::{conditional, Diagram};
 use crate::{rat_int, rat_zero, Arrow, Error, Rational, Result, Space};
@@ -41,9 +41,9 @@ use std::fmt;
 #[derive(Debug, Clone, Default)]
 pub struct ModelClass {
     /// One member of the class, for its shape.
-    shape: Diagram,
+    pub(crate) shape: Diagram,
     /// For each variable, the first one that is made by the same arrow.
-    same: Vec<usize>,
+    pub(crate) same: Vec<usize>,
 }
 
 /// Two variables that tell nothing about each other once some others are known.
@@ -265,7 +265,7 @@ impl ModelClass {
     }
 
     /// The model with these rows for each variable.
-    fn make(&self, rows: impl Fn(usize) -> Result<Vec<Vec<Rational>>>) -> Result<Diagram> {
+    pub(crate) fn make(&self, rows: impl Fn(usize) -> Result<Vec<Vec<Rational>>>) -> Result<Diagram> {
         self.causes().iter().enumerate().try_fold(Diagram::new(), |model, (at, (_, causes))| {
             let causes: Vec<&str> = causes.iter().map(String::as_str).collect();
             model.with(&self.shape.variables[at].space, &causes, &rows(at)?)

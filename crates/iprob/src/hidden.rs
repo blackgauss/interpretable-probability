@@ -1,0 +1,871 @@
+//! Variables that nobody sees: groups behind the data, or states behind a sequence.
+//!
+//! [`ModelClass::hide`] says which variables of a class do not show in the data.
+//! [`HiddenClass::mixture`] and [`HiddenClass::markov`] are the usual two. Three
+//! things change when something is hidden:
+//!
+//! - **Learning is a search.** It climbs from several starting points, and the best
+//!   end need not be the best there is. So [`Learned`] comes with a `ceiling` that no
+//!   model of any kind can pass.
+//! - **What it means may be open.** Different hidden stories can give the same data.
+//!   [`HiddenClass::meaning`] gives a second one, or proves that there is none.
+//! - **It can only be inferred**, with [`Diagram::given`].
+//!
+//! ```rust
+//! use iprob::{HiddenClass, Meaning, ModelClass, Rational, Space};
+//! let two = |name| Space::numbered(name, 2).unwrap();
+//! let r = |a: i64, b: i64| Rational::new(a.into(), b.into());
+//! let split = |p: Rational| vec![p.clone(), r(1, 1) - p];
+//!
+//! let class = HiddenClass::mixture(&two("group"), &[two("a"), two("b")]).unwrap();
+//! let model = iprob::Diagram::new()
+//!     .with(&two("group"), &[], &[split(r(1, 2))]).unwrap()
+//!     .with(&two("a"), &["group"], &[split(r(1, 4)), split(r(3, 4))]).unwrap()
+//!     .with(&two("b"), &["group"], &[split(r(1, 4)), split(r(3, 4))]).unwrap();
+//! let Meaning::Twin(other) = class.meaning(&model, "group").unwrap() else { panic!() };
+//! assert_eq!(model.joint(&["a", "b"]).unwrap(), other.joint(&["a", "b"]).unwrap());
+//! assert_ne!(model.joint(&["group"]).unwrap(), other.joint(&["group"]).unwrap());
+//! ```
+
+use crate::arrow::MAX_ENTRIES;
+use crate::{rat_f64, rat_int, rat_one, rat_zero, Arrow, Diagram, Error, ModelClass, Rational, Result, Space};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use rayon::prelude::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A class of models in which some variables are never seen.
+#[derive(Debug, Clone)]
+pub struct HiddenClass {
+    class: ModelClass,
+    /// For each variable, whether it is hidden.
+    hidden: Vec<bool>,
+}
+
+/// What [`HiddenClass::learn`] found.
+#[derive(Debug, Clone)]
+pub struct Learned {
+    /// The best model found, in fractions of about a millionth.
+    pub model: Diagram,
+    /// The logarithm of the chance that this model gives to a case, on average.
+    pub score: f64,
+    /// No model of any kind has a higher score on these cases. If `score` is close to
+    /// it, the search has found all there is. If not, that may be the search, or the
+    /// class may be too narrow; the gap does not say which.
+    pub ceiling: f64,
+    /// How many rounds the best attempt took.
+    pub rounds: usize,
+    /// Whether it had stopped improving by then.
+    pub settled: bool,
+}
+
+/// Whether what is seen settles what a hidden variable means.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Meaning {
+    /// It does. Every model of the class that gives the same chances to everything
+    /// seen is this one, up to the names of the hidden values.
+    Unique,
+    /// It does not: this other model of the class gives exactly the same chances, and
+    /// it is not a renaming.
+    Twin(Diagram),
+    /// Neither a second model nor a proof was found.
+    Unsettled,
+}
+
+impl ModelClass {
+    /// The class in which these variables are never seen.
+    pub fn hide(&self, names: &[&str]) -> Result<HiddenClass> {
+        let causes = self.causes();
+        if let Some(name) = names.iter().find(|n| !causes.iter().any(|c| c.0 == **n)) {
+            return Err(Error::Malformed(format!("there is no variable `{name}`")));
+        }
+        let hidden = causes.iter().map(|c| names.contains(&c.0.as_str())).collect();
+        Ok(HiddenClass { class: self.clone(), hidden })
+    }
+}
+
+/// How often each arrow entry was used, for the first variable of each kind.
+type Tables = Vec<Vec<f64>>;
+
+/// How to add up the hidden values of a case, worked out once for all cases that
+/// show the same variables.
+struct Plan {
+    loads: Vec<Load>,
+    steps: Vec<Step>,
+    /// The tables left at the end, each with one number.
+    ends: Vec<usize>,
+}
+
+/// A table over hidden variables, cut out of the arrow of one variable.
+struct Load {
+    arrow: usize,
+    /// Which place in the case picks the cut, and by how much.
+    seen: Vec<(usize, usize)>,
+    cells: Vec<usize>,
+}
+
+/// Multiply some tables, and add up one hidden variable.
+struct Step {
+    inputs: Vec<usize>,
+    /// For each input, the entry that belongs to each combination.
+    maps: Vec<Vec<usize>>,
+    /// How many values the variable has. It varies fastest.
+    inner: usize,
+}
+
+impl Plan {
+    fn load(&self, arrows: &Tables, case: &[usize]) -> Vec<Vec<f64>> {
+        let cut = |l: &Load| {
+            let start = l.start(case);
+            l.cells.iter().map(|c| arrows[l.arrow][start + c]).collect()
+        };
+        self.loads.iter().map(cut).collect()
+    }
+
+    /// The logarithm of the chance of a case. If `counts` is given, add how often each
+    /// entry of each arrow is expected to have been used in it.
+    ///
+    /// The expected use of an entry is its value times the slope of the logarithm in
+    /// it, so one pass back through the steps finds them all.
+    fn run(&self, arrows: &Tables, case: &[usize], counts: Option<(&mut Tables, f64)>) -> f64 {
+        let mut tables = self.load(arrows, case);
+        let mut log = 0.0;
+        let mut scales = vec![];
+        for step in &self.steps {
+            let mut out = vec![1.0; step.maps[0].len()];
+            for (&t, map) in step.inputs.iter().zip(&step.maps) {
+                out.iter_mut().zip(map).for_each(|(o, &i)| *o *= tables[t][i]);
+            }
+            let mut out: Vec<f64> = out.chunks(step.inner).map(|c| c.iter().sum()).collect();
+            // keep the numbers near 1, or a long sequence would vanish
+            let scale = out.iter().copied().fold(0.0, f64::max);
+            if scale == 0.0 {
+                return f64::NEG_INFINITY;
+            }
+            out.iter_mut().for_each(|o| *o /= scale);
+            log += scale.ln();
+            scales.push(scale);
+            tables.push(out);
+        }
+        log += self.ends.iter().map(|&t| tables[t][0].ln()).sum::<f64>();
+        let Some((counts, weight)) = counts.filter(|_| log > f64::NEG_INFINITY) else { return log };
+
+        let mut slopes: Vec<Vec<f64>> = tables.iter().map(|t| vec![0.0; t.len()]).collect();
+        self.ends.iter().for_each(|&t| slopes[t][0] = 1.0 / tables[t][0]);
+        for (k, step) in self.steps.iter().enumerate().rev() {
+            let out = std::mem::take(&mut slopes[self.loads.len() + k]);
+            let n = step.inputs.len();
+            let mut before = vec![1.0; n + 1];
+            for cell in 0..step.maps[0].len() {
+                let value = |j: usize| tables[step.inputs[j]][step.maps[j][cell]];
+                (0..n).for_each(|j| before[j + 1] = before[j] * value(j));
+                let mut after = out[cell / step.inner] / scales[k];
+                for j in (0..n).rev() {
+                    slopes[step.inputs[j]][step.maps[j][cell]] += before[j] * after;
+                    after *= value(j);
+                }
+            }
+        }
+        for ((load, table), slope) in self.loads.iter().zip(&tables).zip(&slopes) {
+            let start = load.start(case);
+            for ((c, t), s) in load.cells.iter().zip(table).zip(slope) {
+                counts[load.arrow][start + c] += weight * t * s;
+            }
+        }
+        log
+    }
+}
+
+impl Load {
+    fn start(&self, case: &[usize]) -> usize {
+        self.seen.iter().map(|&(place, by)| case[place] * by).sum()
+    }
+}
+
+/// Different cases with how often they came, and the plan for each length.
+struct Cases {
+    different: Vec<(Vec<usize>, f64)>,
+    plans: BTreeMap<usize, Plan>,
+    total: f64,
+}
+
+impl HiddenClass {
+    /// Hidden groups: everything in `seen` depends on the group and on nothing else.
+    pub fn mixture(group: &Space, seen: &[Space]) -> Result<Self> {
+        let name = group.name();
+        let class = ModelClass::new().with(group, &[])?;
+        seen.iter().try_fold(class, |class, s| class.with(s, &[&name]))?.hide(&[&name])
+    }
+
+    /// Hidden Markov models: a chain of hidden states as in [`ModelClass::chain`], and
+    /// at each of `length` steps something seen that depends on the state. The same two
+    /// arrows are used at every step.
+    pub fn markov(state: &Space, seen: &Space, length: usize) -> Result<Self> {
+        if state.factors() != 1 || seen.factors() != 1 {
+            return Err(Error::Malformed("the state and what is seen have one factor each".into()));
+        }
+        let step = |space: &Space, k: usize| {
+            let labels: Vec<String> = (0..space.size()).map(|i| space.label(i)).collect();
+            Space::new(&format!("{} {k}", space.name()), &labels.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        let mut class = ModelClass::new();
+        let mut names = vec![];
+        for k in 1..=length {
+            let (s, x) = (step(state, k)?, step(seen, k)?);
+            let before = format!("{} {}", state.name(), k - 1);
+            class = match k {
+                1 => class.with(&s, &[])?.with(&x, &[&s.name()])?,
+                2 => class.with(&s, &[&before])?,
+                _ => class.with_same(&s, &[&before], &format!("{} 2", state.name()))?,
+            };
+            if k > 1 {
+                class = class.with_same(&x, &[&s.name()], &format!("{} 1", seen.name()))?;
+            }
+            names.push(s.name());
+        }
+        class.hide(&names.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    /// The class with everything visible.
+    pub fn class(&self) -> &ModelClass {
+        &self.class
+    }
+
+    /// The variables that are seen, in the order in which cases list them.
+    pub fn seen(&self) -> Vec<String> {
+        self.class.causes().into_iter().zip(&self.hidden).filter(|(_, h)| !**h).map(|(c, _)| c.0).collect()
+    }
+
+    /// Work out how to add up the hidden values when the first `length` seen variables
+    /// are known.
+    fn plan(&self, length: usize) -> Result<Plan> {
+        let variables = &self.class.shape.variables;
+        let size = |v: usize| variables[v].space.size();
+        let seen: Vec<usize> = (0..variables.len()).filter(|&v| !self.hidden[v]).take(length).collect();
+        let mut needed: BTreeSet<usize> = seen.iter().copied().collect();
+        for v in (0..variables.len()).rev() {
+            if needed.contains(&v) {
+                needed.extend(&variables[v].causes);
+            }
+        }
+        let mut overs: Vec<Vec<usize>> = vec![];
+        let mut loads = vec![];
+        for &v in &needed {
+            let mut by = 1;
+            let (mut cut, mut over, mut cells) = (vec![], vec![], vec![0]);
+            for &u in variables[v].causes.iter().chain([&v]).rev() {
+                if self.hidden[u] {
+                    cells = (0..size(u)).flat_map(|x| cells.iter().map(move |c| c + x * by)).collect();
+                    over.insert(0, u);
+                } else {
+                    cut.push((seen.iter().position(|&s| s == u).expect("seen before"), by));
+                }
+                by *= size(u);
+            }
+            loads.push(Load { arrow: self.class.same[v], seen: cut, cells });
+            overs.push(over);
+        }
+        let mut live: Vec<usize> = (0..loads.len()).collect();
+        let mut hidden: Vec<usize> = needed.into_iter().filter(|&v| self.hidden[v]).collect();
+        let mut steps = vec![];
+        while !hidden.is_empty() {
+            let around = |v: usize| -> BTreeSet<usize> {
+                live.iter().map(|&t| &overs[t]).filter(|o| o.contains(&v)).flatten().copied().collect()
+            };
+            let cost = |v: usize| around(v).into_iter().fold(1usize, |n, u| n.saturating_mul(size(u)));
+            let k = (0..hidden.len()).min_by_key(|&k| cost(hidden[k])).expect("one is left");
+            let v = hidden.swap_remove(k);
+            if cost(v) > MAX_ENTRIES {
+                return Err(Error::Malformed("the hidden variables are too closely connected".into()));
+            }
+            let mut over: Vec<usize> = around(v).into_iter().filter(|&u| u != v).collect();
+            over.push(v);
+            let (inputs, rest): (Vec<usize>, Vec<usize>) = live.iter().partition(|&&t| overs[t].contains(&v));
+            let maps = inputs
+                .iter()
+                .map(|&t| {
+                    // how far a step in each variable moves in this table
+                    let by = |u: usize| {
+                        let at = overs[t].iter().position(|&w| w == u)?;
+                        Some(overs[t][at + 1..].iter().map(|&w| size(w)).product::<usize>())
+                    };
+                    over.iter().fold(vec![0], |cells: Vec<usize>, &u| {
+                        let by = by(u).unwrap_or(0);
+                        cells.iter().flat_map(|c| (0..size(u)).map(move |x| c + x * by)).collect()
+                    })
+                })
+                .collect();
+            steps.push(Step { inputs, maps, inner: size(v) });
+            over.pop();
+            live = rest;
+            live.push(overs.len());
+            overs.push(over);
+        }
+        Ok(Plan { loads, steps, ends: live })
+    }
+
+    fn cases(&self, cases: &[Vec<usize>]) -> Result<Cases> {
+        let variables = &self.class.shape.variables;
+        let seen: Vec<usize> = (0..variables.len()).filter(|&v| !self.hidden[v]).map(|v| variables[v].space.size()).collect();
+        let mut different: BTreeMap<&Vec<usize>, f64> = BTreeMap::new();
+        for case in cases {
+            if case.len() > seen.len() || case.iter().zip(&seen).any(|(x, n)| x >= n) {
+                return Err(Error::Malformed(format!("the case {case:?} does not fit what is seen")));
+            }
+            *different.entry(case).or_default() += 1.0;
+        }
+        if cases.is_empty() {
+            return Err(Error::Malformed("there are no cases".into()));
+        }
+        let lengths: BTreeSet<usize> = cases.iter().map(Vec::len).collect();
+        let plans = lengths.into_iter().map(|n| Ok((n, self.plan(n)?))).collect::<Result<_>>()?;
+        let different = different.into_iter().map(|(c, n)| (c.clone(), n)).collect();
+        Ok(Cases { different, plans, total: cases.len() as f64 })
+    }
+
+    /// The average score, and how often each entry of each arrow is expected to have
+    /// been used. The cases are shared out in fixed parts, so that the result does not
+    /// depend on the number of processors.
+    fn expect(&self, arrows: &Tables, cases: &Cases) -> (f64, Tables) {
+        let empty = || arrows.iter().map(|a| vec![0.0; a.len()]).collect::<Tables>();
+        let part = |part: &[(Vec<usize>, f64)]| {
+            let mut counts = empty();
+            let log = part.iter().map(|(c, n)| n * cases.plans[&c.len()].run(arrows, c, Some((&mut counts, *n)))).sum();
+            (log, counts)
+        };
+        let size = cases.different.len().div_ceil(64).max(16);
+        let parts: Vec<(f64, Tables)> = cases.different.par_chunks(size).map(part).collect();
+        let (mut log, mut counts) = (0.0, empty());
+        for (l, c) in parts {
+            log += l;
+            counts.iter_mut().flatten().zip(c.iter().flatten()).for_each(|(a, b)| *a += b);
+        }
+        (log / cases.total, counts)
+    }
+
+    fn average(&self, arrows: &Tables, cases: &Cases) -> f64 {
+        let one = |(c, n): &(Vec<usize>, f64)| n * cases.plans[&c.len()].run(arrows, c, None);
+        cases.different.par_iter().map(one).collect::<Vec<f64>>().iter().sum::<f64>() / cases.total
+    }
+
+    /// The arrows of a model of this class, as decimals.
+    fn arrows(&self, model: &Diagram) -> Result<Tables> {
+        self.belongs(model)?;
+        let decimals = |a: &Arrow| a.kernel().rows().iter().flatten().map(rat_f64).collect();
+        Ok(model.variables.iter().map(|v| decimals(&v.arrow)).collect())
+    }
+
+    fn belongs(&self, model: &Diagram) -> Result<()> {
+        let shape = &self.class.shape;
+        let alike = model.variables.len() == shape.variables.len()
+            && model.variables.iter().zip(&shape.variables).all(|(m, s)| m.space == s.space && m.causes == s.causes);
+        let rows = |v: usize| model.variables[v].arrow.kernel().rows();
+        if !alike || self.class.same.iter().enumerate().any(|(at, &first)| rows(at) != rows(first)) {
+            return Err(Error::Malformed("the model is not one of this class".into()));
+        }
+        Ok(())
+    }
+
+    /// The logarithm of the chance that a model of this class gives to a case, on
+    /// average: how well it fits. On cases that it did not learn from, this tells how
+    /// many hidden values are worth having. It is minus infinity if a case is
+    /// impossible in the model.
+    pub fn score(&self, model: &Diagram, cases: &[Vec<usize>]) -> Result<f64> {
+        Ok(self.average(&self.arrows(model)?, &self.cases(cases)?))
+    }
+
+    /// Learn from cases, each listing the values of the seen variables as numbers from
+    /// 0, in the order of [`HiddenClass::seen`]. A case may stop early.
+    ///
+    /// From each of `tries` random starts, it works out how often each arrow must have
+    /// been used if the model were right, corrects the model to match, and repeats
+    /// (expectation and maximisation). No round makes the fit worse. The best end is
+    /// kept. The same `seed` gives the same answer.
+    pub fn learn(&self, cases: &[Vec<usize>], tries: usize, seed: u64) -> Result<Learned> {
+        let cases = self.cases(cases)?;
+        let g = &mut ChaCha8Rng::seed_from_u64(seed);
+        let starts: Vec<Tables> = (0..tries).map(|_| self.start(g)).collect();
+        let climb = |mut arrows: Tables| {
+            const ROUNDS: usize = 2_000;
+            let mut before = f64::NEG_INFINITY;
+            for round in 0..ROUNDS {
+                let (score, counts) = self.expect(&arrows, &cases);
+                if score - before < 1e-10 {
+                    return (score, arrows, round, true);
+                }
+                before = score;
+                self.correct(&mut arrows, &counts);
+            }
+            (self.average(&arrows, &cases), arrows, ROUNDS, false)
+        };
+        let ends: Vec<_> = starts.into_iter().map(climb).collect();
+        let best = ends.into_iter().reduce(|a, b| if b.0 > a.0 { b } else { a });
+        let (_, arrows, rounds, settled) = best.ok_or_else(|| Error::Malformed("it needs at least one try".into()))?;
+        // What has nearly vanished becomes 0, unless that rules out a case.
+        let (mut model, mut score) = (Diagram::new(), f64::NEG_INFINITY);
+        for least in [0, 1] {
+            model = self.rounded(&arrows, least)?;
+            score = self.average(&self.arrows(&model)?, &cases);
+            if score > f64::NEG_INFINITY {
+                break;
+            }
+        }
+        let mut lengths: BTreeMap<usize, f64> = BTreeMap::new();
+        cases.different.iter().for_each(|(c, n)| *lengths.entry(c.len()).or_default() += n);
+        let ceiling = cases.different.iter().map(|(c, n)| n * (n / lengths[&c.len()]).ln()).sum::<f64>() / cases.total;
+        Ok(Learned { model, score, ceiling, rounds, settled })
+    }
+
+    fn rows(&self, at: usize) -> usize {
+        self.class.shape.variables[at].space.size()
+    }
+
+    fn start(&self, g: &mut ChaCha8Rng) -> Tables {
+        let table = |(at, v): (usize, &crate::causal::Variable)| {
+            let mut table: Vec<f64> = (0..v.arrow.source().size() * self.rows(at)).map(|_| g.random::<f64>() + 0.1).collect();
+            for row in table.chunks_mut(self.rows(at)) {
+                let total: f64 = row.iter().sum();
+                row.iter_mut().for_each(|x| *x /= total);
+            }
+            table
+        };
+        self.class.shape.variables.iter().enumerate().map(table).collect()
+    }
+
+    /// Make each arrow match how often it was used. Rows never used stay as they are.
+    fn correct(&self, arrows: &mut Tables, counts: &Tables) {
+        for (at, (arrow, counts)) in arrows.iter_mut().zip(counts).enumerate() {
+            for (row, counts) in arrow.chunks_mut(self.rows(at)).zip(counts.chunks(self.rows(at))) {
+                let total: f64 = counts.iter().sum();
+                if total > 0.0 {
+                    row.iter_mut().zip(counts).for_each(|(r, c)| *r = c / total);
+                }
+            }
+        }
+    }
+
+    /// The model in fractions, with no share of a possible value below `least`
+    /// millionths.
+    fn rounded(&self, arrows: &Tables, least: i64) -> Result<Diagram> {
+        self.class.make(|at| {
+            let row = |row: &[f64]| {
+                let parts: Vec<i64> =
+                    row.iter().map(|&p| ((p * 1e6).round() as i64).max(if p > 0.0 { least } else { 0 })).collect();
+                let total = rat_int(parts.iter().sum());
+                parts.into_iter().map(|p| rat_int(p) / &total).collect()
+            };
+            Ok(arrows[self.class.same[at]].chunks(self.rows(at)).map(row).collect())
+        })
+    }
+
+    /// Whether the chances of everything else settle what this hidden variable means.
+    ///
+    /// A second model is built by moving part of one hidden value into another, and
+    /// correcting one variable that depends on it so that nothing else changes. It is
+    /// tried where the hidden variable has one effect, or has no causes and two effects.
+    ///
+    /// There is a proof that no second model exists if everything seen depends on this
+    /// variable alone, falls into three groups, and the groups tell the hidden values
+    /// apart well enough (Kruskal). Everything else is `Unsettled`, most hidden Markov
+    /// models among it.
+    pub fn meaning(&self, model: &Diagram, name: &str) -> Result<Meaning> {
+        self.belongs(model)?;
+        let at = model.variables.iter().position(|v| v.space.name() == name);
+        let at = at.filter(|&v| self.hidden[v]).ok_or_else(|| Error::Malformed(format!("`{name}` is not a hidden variable")))?;
+        if let Some(twin) = self.twin(model, at)? {
+            return Ok(Meaning::Twin(twin));
+        }
+        Ok(if self.pinned(model, at) { Meaning::Unique } else { Meaning::Unsettled })
+    }
+
+    fn twin(&self, model: &Diagram, at: usize) -> Result<Option<Diagram>> {
+        let variables = &model.variables;
+        let effects: Vec<usize> = (0..variables.len()).filter(|&v| variables[v].causes.contains(&at)).collect();
+        // The variable to correct, and one that is made from the hidden one alone, whose
+        // arrow changes along with the hidden shares.
+        let ways: Vec<(Option<usize>, Option<usize>)> = match effects[..] {
+            [] => vec![(None, None)],
+            [y] => vec![(Some(y), None)],
+            [x, y] if variables[at].causes.is_empty() => {
+                let alone = |v: &(Option<usize>, Option<usize>)| variables[v.1.expect("set")].causes == [at];
+                [(Some(y), Some(x)), (Some(x), Some(y))].into_iter().filter(alone).collect()
+            }
+            _ => vec![],
+        };
+        let own = |v: usize| self.class.same.iter().filter(|&&s| s == self.class.same[v]).count() == 1;
+        let shares = model.joint(&[&variables[at].space.name()])?.at(0).to_vec();
+        let k = shares.len();
+        let mut best: Option<(Rational, Diagram)> = None;
+        for (fixed, along) in ways {
+            if ![Some(at), fixed, along].into_iter().flatten().all(own) {
+                continue; // it would leave the class
+            }
+            for (i, j) in (0..k).flat_map(|i| (0..k).map(move |j| (i, j))).filter(|(i, j)| i != j) {
+                if shares[i] == rat_zero() {
+                    continue;
+                }
+                // Rows of the variable to correct, with the hidden one at i and at j.
+                let pairs = fixed.map(|y| pairs(model, y, at, i, j)).unwrap_or_default();
+                let rows = |v: usize| variables[v].arrow.kernel().rows();
+                // the largest part of i that can be taken for j
+                let mut part = if fixed.is_none() { rat_int(1) / rat_int(2) } else { rat_one() };
+                for (a, b) in &pairs {
+                    let y = rows(fixed.expect("it has pairs"));
+                    let ratios = y[*a].iter().zip(&y[*b]).filter(|(_, q)| **q > rat_zero()).map(|(p, q)| p / q);
+                    part = ratios.fold(part, |m, r| m.min(r));
+                }
+                if part == rat_zero() || part == rat_one() {
+                    continue; // nothing can move, or i and j are the same anyway
+                }
+                let moved = &part * &shares[i];
+                if best.as_ref().is_some_and(|(m, _)| *m >= moved) {
+                    continue;
+                }
+                let left = rat_one() - &part;
+                let twin = self.class.make(|v| {
+                    let mut out = rows(v).to_vec();
+                    if v == at {
+                        for row in &mut out {
+                            let gone = &row[i] * &part;
+                            row[i] -= &gone;
+                            row[j] += gone;
+                        }
+                    } else if Some(v) == fixed {
+                        for (a, b) in &pairs {
+                            out[*a] = rows(v)[*a].iter().zip(&rows(v)[*b]).map(|(p, q)| (p - &part * q) / &left).collect();
+                        }
+                    } else if Some(v) == along {
+                        let total = &shares[j] + &moved;
+                        out[j] = rows(v)[j].iter().zip(&rows(v)[i]).map(|(q, p)| (q * &shares[j] + p * &moved) / &total).collect();
+                    }
+                    Ok(out)
+                })?;
+                best = Some((moved, twin));
+            }
+        }
+        Ok(best.map(|b| b.1))
+    }
+
+    /// Whether Kruskal's condition holds, so that the hidden shares and arrows are the
+    /// only ones that give these chances.
+    fn pinned(&self, model: &Diagram, at: usize) -> bool {
+        let variables = &model.variables;
+        let alone = |v: usize| v == at || (!self.hidden[v] && variables[v].causes == [at]);
+        let k = variables[at].space.size();
+        if !variables[at].causes.is_empty()
+            || !(0..variables.len()).all(alone)
+            || k > 8
+            || variables[at].arrow.at(0).contains(&rat_zero())
+        {
+            return false;
+        }
+        let seen: Vec<usize> = (0..variables.len()).filter(|&v| v != at).collect();
+        // every way to form three groups, or one if there are too many
+        let ways = if seen.len() <= 6 { 3usize.pow(seen.len() as u32) } else { 1 };
+        (0..ways).any(|way| {
+            let group = |n: usize| if ways == 1 { n % 3 } else { way / 3usize.pow(n as u32) % 3 };
+            let ranks = (0..3).map(|g| {
+                let rows = (0..k).map(|h| {
+                    let members = seen.iter().enumerate().filter(|(n, _)| group(*n) == g);
+                    members.fold(vec![rat_one()], |row, (_, &v)| {
+                        // enough of the table is enough for the proof
+                        if row.len() * variables[v].space.size() > 256 {
+                            return row;
+                        }
+                        row.iter().flat_map(|p| variables[v].arrow.at(h).iter().map(move |q| p * q)).collect()
+                    })
+                });
+                spread(&rows.collect::<Vec<_>>())
+            });
+            ranks.sum::<usize>() >= 2 * k + 2
+        })
+    }
+}
+
+/// The rows of the arrow to `y` in which the cause `at` is `i`, each with the row in
+/// which it is `j` and all other causes are the same.
+fn pairs(model: &Diagram, y: usize, at: usize, i: usize, j: usize) -> Vec<(usize, usize)> {
+    let v = &model.variables[y];
+    let place = v.causes.iter().position(|&c| c == at).expect("a cause");
+    let by: usize = v.causes[place + 1..].iter().map(|&c| model.variables[c].space.size()).product();
+    let size = model.variables[at].space.size();
+    let rows = 0..v.arrow.source().size();
+    rows.filter(|r| r / by % size == i).map(|r| (r, r - i * by + j * by)).collect()
+}
+
+/// The largest number such that any so many of these rows are independent.
+fn spread(rows: &[Vec<Rational>]) -> usize {
+    let independent = |subset: u32| {
+        let mut chosen: Vec<Vec<Rational>> =
+            (0..rows.len()).filter(|i| subset >> i & 1 == 1).map(|i| rows[i].clone()).collect();
+        for i in 0..chosen.len() {
+            let Some(pivot) = chosen[i].iter().position(|x| *x != rat_zero()) else { return false };
+            let row = chosen[i].clone();
+            for other in &mut chosen[i + 1..] {
+                let factor = &other[pivot] / &row[pivot];
+                other.iter_mut().zip(&row).for_each(|(o, r)| *o -= &factor * r);
+            }
+        }
+        true
+    };
+    let all = |n: usize| (0..1u32 << rows.len()).filter(|s| s.count_ones() as usize == n).all(independent);
+    (1..=rows.len()).take_while(|&n| all(n)).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arrow::tests::{r, rng};
+
+    fn split(p: Rational) -> Vec<Rational> {
+        vec![p.clone(), rat_one() - p]
+    }
+
+    fn two(name: &str) -> Space {
+        Space::numbered(name, 2).unwrap()
+    }
+
+    /// A random class on six variables, some hidden and some with the same arrow, and a
+    /// model of it.
+    fn some(g: &mut ChaCha8Rng) -> (HiddenClass, Diagram) {
+        let names = ["a", "b", "c", "d", "e", "f"];
+        let mut class = ModelClass::new();
+        for at in 0..6 {
+            let causes: Vec<&str> = names[..at].iter().copied().filter(|_| g.random_range(0..5) < 2).collect();
+            let space = Space::numbered(names[at], 2 + at % 2).unwrap();
+            let like = names[..at].iter().find(|l| class.with_same(&space, &causes, l).is_ok());
+            class = match like {
+                Some(like) => class.with_same(&space, &causes, like).unwrap(),
+                None => class.with(&space, &causes).unwrap(),
+            };
+        }
+        let hidden: Vec<&str> = names.into_iter().filter(|_| g.random_range(0..5) < 2).collect();
+        let class = class.hide(&hidden).unwrap();
+        let model = class.rounded(&class.start(g), 0).unwrap();
+        (class, model)
+    }
+
+    /// Both by their definitions, from the chances of everything at once.
+    #[test]
+    fn scores_and_expected_uses_are_right() {
+        let g = &mut rng(40);
+        for _ in 0..60 {
+            let (class, model) = some(g);
+            let seen = class.seen();
+            let sizes: Vec<usize> = class.class.shape.variables.iter().map(|v| v.space.size()).collect();
+            let shown: Vec<usize> = (0..6).filter(|&v| !class.hidden[v]).collect();
+            let length = g.random_range(0..=seen.len());
+            let case: Vec<usize> = shown[..length].iter().map(|&v| g.random_range(0..sizes[v])).collect();
+            let arrows = class.arrows(&model).unwrap();
+            let mut counts: Tables = arrows.iter().map(|a| vec![0.0; a.len()]).collect();
+            let plan = class.plan(length).unwrap();
+            let log = plan.run(&arrows, &case, Some((&mut counts, 1.0)));
+            assert_eq!(log, plan.run(&arrows, &case, None));
+
+            let known: Vec<(String, String)> =
+                case.iter().zip(&seen).map(|(x, n)| (n.clone(), x.to_string())).collect();
+            let known: Vec<(&str, &str)> = known.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            let names: Vec<&str> = known.iter().map(|k| k.0).collect();
+            let joint = model.joint(&names).unwrap();
+            let at = case.iter().zip(&shown).fold(0, |k, (x, &v)| k * sizes[v] + x);
+            assert!((log - rat_f64(&joint.at(0)[at]).ln()).abs() < 1e-9);
+
+            // go through every combination of all six variables
+            let causes = class.class.causes();
+            let mut needed: BTreeSet<usize> = shown[..length].iter().copied().collect();
+            for v in (0..6).rev() {
+                if needed.contains(&v) {
+                    needed.extend(&class.class.shape.variables[v].causes);
+                }
+            }
+            let all: Vec<&str> = causes.iter().map(|c| c.0.as_str()).collect();
+            let whole = model.joint(&all).unwrap();
+            let mut want: Tables = arrows.iter().map(|a| vec![0.0; a.len()]).collect();
+            for (i, p) in whole.at(0).iter().enumerate() {
+                let x = whole.target().split(i);
+                if shown[..length].iter().zip(&case).all(|(&v, c)| x[v] == *c) {
+                    for &v in &needed {
+                        let of = &class.class.shape.variables[v].causes;
+                        let cell = of.iter().chain([&v]).fold(0, |k, &u| k * sizes[u] + x[u]);
+                        want[class.class.same[v]][cell] += rat_f64(&(p / &joint.at(0)[at]));
+                    }
+                }
+            }
+            for (c, w) in counts.iter().flatten().zip(want.iter().flatten()) {
+                assert!((c - w).abs() < 1e-9, "{c} and {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_round_makes_the_fit_worse_and_none_passes_the_ceiling() {
+        let g = &mut rng(41);
+        for _ in 0..30 {
+            let (class, _) = some(g);
+            let sizes: Vec<usize> =
+                (0..6).filter(|&v| !class.hidden[v]).map(|v| class.class.shape.variables[v].space.size()).collect();
+            let cases: Vec<Vec<usize>> = (0..50)
+                .map(|_| {
+                    let n = g.random_range(0..=sizes.len());
+                    sizes[..n].iter().map(|&s| g.random_range(0..s)).collect()
+                })
+                .collect();
+            let listed = class.cases(&cases).unwrap();
+            let mut arrows = class.start(g);
+            let mut before = f64::NEG_INFINITY;
+            for _ in 0..30 {
+                let (score, counts) = class.expect(&arrows, &listed);
+                assert!(score >= before - 1e-12, "{before} then {score}");
+                before = score;
+                class.correct(&mut arrows, &counts);
+            }
+            let learned = class.learn(&cases, 2, 1).unwrap();
+            assert!(learned.score <= learned.ceiling + 1e-12);
+            assert!((learned.score - class.score(&learned.model, &cases).unwrap()).abs() < 1e-12);
+            assert_eq!(learned.model, class.learn(&cases, 2, 1).unwrap().model);
+        }
+    }
+
+    /// With nothing hidden, one round is the exact answer.
+    #[test]
+    fn with_nothing_hidden_it_learns_what_the_class_learns() {
+        let class = ModelClass::chain(&two("s"), 4).unwrap();
+        let cases = [vec![0, 0, 0, 1], vec![0, 1, 0], vec![1, 0, 0], vec![0]];
+        let exact = class.learn(&cases, &rat_zero()).unwrap();
+        let found = class.hide(&[]).unwrap().learn(&cases, 1, 0).unwrap().model;
+        for (x, y) in exact.variables.iter().zip(&found.variables) {
+            for (x, y) in x.arrow.kernel().rows().iter().flatten().zip(y.arrow.kernel().rows().iter().flatten()) {
+                assert!((rat_f64(x) - rat_f64(y)).abs() < 2e-6);
+            }
+        }
+    }
+
+    /// Cases in exactly the proportions of the model.
+    fn exactly(model: &Diagram, seen: &[&str], n: i64) -> Vec<Vec<usize>> {
+        let joint = model.joint(seen).unwrap();
+        let times = |p: &Rational| usize::try_from((p * rat_int(n)).to_integer()).unwrap();
+        (0..joint.target().size()).flat_map(|i| vec![joint.target().split(i); times(&joint.at(0)[i])]).collect()
+    }
+
+    fn groups() -> Diagram {
+        let with = |d: Diagram, name, p, q| d.with(&two(name), &["g"], &[split(p), split(q)]).unwrap();
+        let d = Diagram::new().with(&two("g"), &[], &[split(r(3, 10))]).unwrap();
+        with(with(with(d, "a", r(9, 10), r(1, 5)), "b", r(4, 5), r(1, 10)), "c", r(7, 10), r(3, 10))
+    }
+
+    #[test]
+    fn hidden_groups_are_found_when_the_data_pin_them_down() {
+        let truth = groups();
+        let class = HiddenClass::mixture(&two("g"), &[two("a"), two("b"), two("c")]).unwrap();
+        assert_eq!(class.meaning(&truth, "g").unwrap(), Meaning::Unique);
+        let cases = exactly(&truth, &["a", "b", "c"], 10_000);
+        assert_eq!(cases.len(), 10_000);
+        let learned = class.learn(&cases, 3, 5).unwrap();
+        assert!(learned.settled && learned.ceiling - learned.score < 1e-6);
+        // the same groups, whatever they are called
+        let share = rat_f64(&learned.model.joint(&["g"]).unwrap().at(0)[0]);
+        let same = if share < 0.5 { [0, 1] } else { [1, 0] };
+        for (v, w) in truth.variables.iter().zip(&learned.model.variables).skip(1) {
+            for (h, &k) in same.iter().enumerate() {
+                assert!((rat_f64(&v.arrow.at(h)[0]) - rat_f64(&w.arrow.at(k)[0])).abs() < 0.01);
+            }
+        }
+    }
+
+    /// Twins agree on everything but the hidden variable, exactly, and differ in it.
+    #[test]
+    fn a_twin_gives_the_same_chances_to_everything_seen() {
+        let g = &mut rng(42);
+        let (mut twins, mut open) = (0, 0);
+        for _ in 0..150 {
+            let (class, model) = some(g);
+            let names: Vec<String> = class.class.causes().into_iter().map(|c| c.0).collect();
+            for (at, name) in names.iter().enumerate().filter(|(at, _)| class.hidden[*at]) {
+                let Meaning::Twin(twin) = class.meaning(&model, name).unwrap() else {
+                    open += 1;
+                    continue;
+                };
+                class.belongs(&twin).unwrap();
+                let others: Vec<&str> = names.iter().filter(|n| *n != name).map(String::as_str).collect();
+                assert_eq!(model.joint(&others).unwrap(), twin.joint(&others).unwrap());
+                // not a renaming: the shares themselves differ, in any order
+                let shares = |d: &Diagram| {
+                    let mut rows = d.variables[at].arrow.kernel().rows().to_vec();
+                    rows.iter_mut().for_each(|r| r.sort());
+                    let effects = d.variables.iter().filter(|v| v.causes.contains(&at));
+                    let mut all: Vec<_> = effects.flat_map(|v| v.arrow.kernel().rows().to_vec()).collect();
+                    all.sort();
+                    (rows, all)
+                };
+                assert_ne!(shares(&model), shares(&twin));
+                twins += 1;
+            }
+        }
+        assert!(twins > 50 && open > 50, "{twins} twins, {open} open");
+    }
+
+    #[test]
+    fn two_views_leave_the_groups_open_and_three_equal_ones_do_too() {
+        let class = HiddenClass::mixture(&two("g"), &[two("a"), two("b")]).unwrap();
+        let d = groups();
+        let model = Diagram { variables: d.variables[..3].to_vec() };
+        assert!(matches!(class.meaning(&model, "g").unwrap(), Meaning::Twin(_)));
+        assert!(class.meaning(&model, "a").is_err() && class.meaning(&d, "g").is_err());
+        // the third view does not depend on the group, so it is no help
+        let class = HiddenClass::mixture(&two("g"), &[two("a"), two("b"), two("c")]).unwrap();
+        let blind = d.replace("c", &["g"], &[split(r(1, 2)), split(r(1, 2))]).unwrap();
+        assert_eq!(class.meaning(&blind, "g").unwrap(), Meaning::Unsettled);
+        assert_eq!(spread(&[vec![r(1, 1), r(0, 1)], vec![r(0, 1), r(1, 1)], vec![r(1, 2), r(1, 2)]]), 2);
+        assert_eq!(spread(&[vec![r(1, 2), r(1, 2)], vec![r(1, 2), r(1, 2)]]), 1);
+    }
+
+    /// Two dice, one loaded, changed now and then behind the player's back.
+    #[test]
+    fn hidden_states_are_learned_and_read_back() {
+        let (die, roll) = (two("die"), Space::numbered("roll", 6).unwrap());
+        let class = HiddenClass::markov(&die, &roll, 200).unwrap();
+        assert_eq!(class.class.parameters(), 1 + 2 + 2 * 5);
+        let g = &mut rng(43);
+        let (mut cases, mut truth) = (vec![], vec![]);
+        for _ in 0..60 {
+            let mut state = 0;
+            let (mut case, mut states) = (vec![], vec![]);
+            for _ in 0..200 {
+                state = if g.random_range(0..20) == 0 { 1 - state } else { state };
+                let six = state == 1 && g.random_range(0..10) < 7;
+                case.push(if six { 5 } else { g.random_range(0..6) });
+                states.push(state);
+            }
+            cases.push(case);
+            truth.push(states);
+        }
+        let learned = class.learn(&cases, 2, 3).unwrap();
+        assert!(learned.score.is_finite());
+        let six = |k: usize| rat_f64(&learned.model.variables[1].arrow.at(k)[5]);
+        let loaded = if six(0) > six(1) { 0 } else { 1 };
+        assert!((six(loaded) - 0.75).abs() < 0.05 && (six(1 - loaded) - 1.0 / 6.0).abs() < 0.03);
+        // read the states back from the first rolls of one game, in exact fractions
+        let mut right = 0;
+        for (case, states) in cases.iter().zip(&truth).take(3) {
+            let seen: Vec<(String, String)> =
+                case[..40].iter().enumerate().map(|(k, x)| (format!("roll {}", k + 1), x.to_string())).collect();
+            let seen: Vec<(&str, &str)> = seen.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            for k in (1..=40).step_by(4) {
+                let guess = learned.model.given(&seen, &[&format!("die {k}")]).unwrap();
+                right += ((guess.at(0)[loaded] > r(1, 2)) == (states[k - 1] == 1)) as i32;
+            }
+        }
+        assert!(right >= 24, "{right} of 30");
+        assert_eq!(class.meaning(&learned.model, "die 200").unwrap(), Meaning::Unsettled);
+    }
+
+    #[test]
+    fn it_refuses_what_makes_no_sense() {
+        let class = HiddenClass::mixture(&two("g"), &[two("a"), two("b")]).unwrap();
+        assert!(class.learn(&[], 1, 0).is_err() && class.learn(&[vec![0, 0]], 0, 0).is_err());
+        assert!(class.learn(&[vec![0, 2]], 1, 0).is_err() && class.learn(&[vec![0, 0, 0]], 1, 0).is_err());
+        assert!(class.class.hide(&["z"]).is_err());
+        assert!(class.score(&Diagram::new(), &[vec![0]]).is_err());
+        assert_eq!(class.learn(&[vec![]], 1, 0).unwrap().score, 0.0);
+    }
+}

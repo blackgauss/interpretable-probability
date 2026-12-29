@@ -129,16 +129,50 @@ impl Diagram {
     /// it is loosely connected.
     pub fn joint(&self, names: &[&str]) -> Result<Arrow> {
         let keep = self.distinct(names)?;
-        let needed = self.ancestors(&keep);
+        Arrow::state(&self.product(&keep), &self.eliminate(&keep, &[])?)
+    }
+
+    /// The distribution of `targets` when these variables were seen to have these
+    /// values. Like [`Diagram::joint`], it suits large diagrams that are loosely
+    /// connected, such as a long sequence.
+    pub fn given(&self, seen: &[(&str, &str)], targets: &[&str]) -> Result<Arrow> {
+        let names: Vec<&str> = seen.iter().map(|s| s.0).chain(targets.iter().copied()).collect();
+        let all = self.distinct(&names)?;
+        let (known, keep) = all.split_at(seen.len());
+        let value = |(&v, s): (&usize, &(&str, &str))| Ok((v, self.variables[v].space.point(s.1)?));
+        let known: Vec<(usize, usize)> = known.iter().zip(seen).map(value).collect::<Result<_>>()?;
+        let shares = self.eliminate(keep, &known)?;
+        let total: Rational = shares.iter().sum();
+        if total == rat_zero() {
+            return Err(Error::Malformed("what was seen is impossible in this model".into()));
+        }
+        Arrow::state(&self.product(keep), &shares.iter().map(|s| s / &total).collect::<Vec<_>>())
+    }
+
+    /// The chance of each combination of values of `keep` together with the `known`
+    /// values.
+    fn eliminate(&self, keep: &[usize], known: &[(usize, usize)]) -> Result<Vec<Rational>> {
+        let needed = self.ancestors(&keep.iter().copied().chain(known.iter().map(|k| k.0)).collect::<Vec<_>>());
+        let value = |v: usize| known.iter().find(|k| k.0 == v).map(|k| k.1);
         let size = |v: usize| self.variables[v].space.size();
         let mut tables: Vec<Table> = needed
             .iter()
             .map(|&v| {
                 let over: Vec<usize> = self.variables[v].causes.iter().copied().chain([v]).collect();
-                Table { over, values: self.variables[v].arrow.kernel().rows().concat() }
+                let values = self.variables[v].arrow.kernel().rows().concat();
+                // keep only what agrees with the known values
+                let space = self.product(&over);
+                let agrees = |i: &usize| {
+                    space.split(*i).iter().zip(&over).all(|(&x, &v)| value(v).is_none_or(|k| k == x))
+                };
+                let values = match over.iter().any(|&v| value(v).is_some()) {
+                    true => (0..values.len()).filter(agrees).map(|i| values[i].clone()).collect(),
+                    false => values,
+                };
+                Table { over: over.into_iter().filter(|&v| value(v).is_none()).collect(), values }
             })
             .collect();
-        let mut hidden: Vec<usize> = needed.into_iter().filter(|v| !keep.contains(v)).collect();
+        let mut hidden: Vec<usize> = needed.into_iter().filter(|&v| !keep.contains(&v) && value(v).is_none()).collect();
         while !hidden.is_empty() {
             // the one whose removal makes the smallest table
             let around = |v: usize| -> BTreeSet<usize> {
@@ -156,7 +190,7 @@ impl Diagram {
             let values = product.chunks(size(v)).map(|c| c.iter().sum()).collect();
             tables.push(Table { over, values });
         }
-        Arrow::state(&self.product(&keep), &self.multiply(tables, &keep)?)
+        self.multiply(tables, keep)
     }
 
     /// The product of the tables, laid out over the variables `over`.
@@ -567,6 +601,26 @@ mod tests {
                 want[picks.iter().fold(0, |k, &v| k * 2 + (i >> (n - 1 - v) & 1))] += p;
             }
             assert_eq!(d.joint(&names).unwrap().at(0), want);
+        }
+    }
+
+    #[test]
+    fn what_is_seen_in_one_case_agrees_with_the_whole_arrow() {
+        let g = &mut rng(14);
+        for _ in 0..60 {
+            let d = diagram(g, 6);
+            let mut order: Vec<usize> = (0..6).collect();
+            (0..6).for_each(|i| order.swap(i, g.random_range(i..6)));
+            let names: Vec<&str> = order.iter().map(|&v| NAMES[v]).collect();
+            let (seen, rest) = names.split_at(g.random_range(0..5));
+            let targets = &rest[..g.random_range(1..=rest.len())];
+            let arrow = d.conditional(seen, targets).unwrap().arrow;
+            for i in 0..arrow.source().size() {
+                let at: Vec<String> = arrow.source().split(i).iter().map(|x| x.to_string()).collect();
+                let seen: Vec<(&str, &str)> = seen.iter().copied().zip(at.iter().map(String::as_str)).collect();
+                assert_eq!(d.given(&seen, targets).unwrap().at(0), arrow.at(i));
+            }
+            assert!(d.given(&[(names[0], "0")], &[names[0]]).is_err());
         }
     }
 
