@@ -18,7 +18,8 @@
 //! hypothesis tests, sufficient statistics and the comparison of experiments out
 //! of those arrows, and [`causal`] keeps a diagram of them that can be edited, to
 //! ask what would happen if. [`classes`] looks at all models of one shape at once.
-//! [`counts`] says how sure a sample can make you of any of this, and
+//! [`counts`] says how sure a sample can make you of any of this, [`mod@pool`] lets small
+//! groups learn from each other, and
 //! [`hidden`] deals with what no data show directly. [`logistic`] has arrows given by a
 //! formula instead of a table. [`sketch`] has commutative diagrams, which can be checked
 //! and completed. [`gauss`] does for normal distributions what [`arrow`] does for finite
@@ -55,6 +56,7 @@ mod linear;
 pub mod logistic;
 pub mod mixed;
 pub mod network;
+pub mod pool;
 pub mod regions;
 pub mod sample;
 pub mod sketch;
@@ -73,6 +75,7 @@ pub use hidden::{HiddenClass, Learned, Meaning};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use mixed::{Mixed, Moments, Part};
 pub use network::{Case, Layer, LearnedNetwork, Network};
+pub use pool::{pool, Beta, Chance, Pool};
 pub use regions::{Cut, Extreme, Piece, Reason, Regions};
 pub use sketch::{Filled, Mismatch, Never, Sketch};
 pub use sample::{

@@ -302,6 +302,25 @@ do little harm: with 25 groups and rare outcomes, the tests ask for less than 3 
 width of the usual formula, which is only right for large samples. `effect_bounds` still
 guards each chance on its own, and is wider than it needs to be.
 
+### Small groups
+
+Three yeses out of 5 say little on their own. `pool` lets groups learn from each other:
+their chances come from one shared distribution, the data come from the chances, and
+Bayes' rule turns that round. A group with few data is pulled towards what is typical, and
+one with many hardly moves.
+
+How hard to pull is learned as well. `pool` weighs a list of shared distributions by how
+well they explain all groups, and what stays unsure about that is part of the answer, as
+`unsettled`. The list is yours to choose, and the groups must be alike as far as anyone
+knows beforehand.
+
+`cargo run --example small_groups` takes 18 baseball players after 45 times at bat each,
+and predicts the rest of their season. The squared error is 0.075 from each player's own
+results and 0.022 pooled, and pooling is closer for 15 of the 18.
+
+This is for yes and no results. Groups of numbers with normal noise pool by composing
+`Gauss` arrows, but there the strength has to be given.
+
 ## Classes of models
 
 A `ModelClass` is a shape: which variables there are, and what each is made from.
