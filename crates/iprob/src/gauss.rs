@@ -107,7 +107,7 @@ fn part(a: &[Vec<Rational>], rows: &[usize], columns: &[usize]) -> Matrix {
 
 /// Some `x` with `a x = b`, if there is one, and how many of the rows of `a` are
 /// independent. Unknowns that are not settled are 0.
-fn solve(a: &[Vec<Rational>], b: &[Vec<Rational>], wide: usize) -> Option<(Matrix, usize)> {
+pub(crate) fn solve(a: &[Vec<Rational>], b: &[Vec<Rational>], wide: usize) -> Option<(Matrix, usize)> {
     let n = a.first().map_or(0, Vec::len);
     let mut rows: Matrix = a.iter().zip(b).map(|(a, b)| [a.as_slice(), b].concat()).collect();
     let mut leads = vec![];

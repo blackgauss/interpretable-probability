@@ -22,7 +22,7 @@
 //! and completed. [`gauss`] does for normal distributions what [`arrow`] does for finite
 //! spaces, and [`mixed`] has arrows with a finite value and numbers at once.
 //! [`regions`] has arrows without chance that cut space into regions, such as decision
-//! trees and small neural networks.
+//! trees and small neural networks, and [`network`] trains such networks.
 //!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
@@ -50,6 +50,7 @@ pub mod hidden;
 mod linear;
 pub mod logistic;
 pub mod mixed;
+pub mod network;
 pub mod regions;
 pub mod sample;
 pub mod sketch;
@@ -65,6 +66,7 @@ pub use gauss::{Gauss, GaussComparison, GaussInverse};
 pub use hidden::{HiddenClass, Learned, Meaning};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use mixed::{Mixed, Moments, Part};
+pub use network::{Case, Layer, LearnedNetwork, Network};
 pub use regions::{Cut, Extreme, Piece, Reason, Regions};
 pub use sketch::{Filled, Mismatch, Never, Sketch};
 pub use sample::{

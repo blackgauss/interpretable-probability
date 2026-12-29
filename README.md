@@ -5,7 +5,7 @@ and Markov kernels as arrows between them. The mathematics is established; the
 point here is to make it something you can run. Answers are exact and can show
 their working.
 
-- **`iprob`**, the library: spaces and arrows, arrows with normal noise, arrows that mix both, small neural networks as lists of regions, commutative diagrams, hypothesis tests, comparison of
+- **`iprob`**, the library: spaces and arrows, arrows with normal noise, arrows that mix both, small neural networks as lists of regions and how to train them, commutative diagrams, hypothesis tests, comparison of
   experiments, intervals and tests from counts, causal diagrams, classes of models,
   hidden variables, logistic regression, events, conditioning, best linear predictors, stochastic kernels, martingales,
   stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
@@ -156,10 +156,42 @@ agree on all four settings of the switches, but not in between:
 No. At (1/4, 1/2) the first gives 3/4 and the second 1/4.
 ```
 
-Networks have to be written down or trained elsewhere, since there is no training here.
 The number of regions grows fast. On a laptop (Ryzen 9 5900HS), 16 units on 2 inputs give 137
 regions in about 2 seconds, and 8 units on 8 inputs give 256 in about 13. At most 20,000
 are allowed. Noise cannot pass through a cut yet.
+
+## Training a small network
+
+`Network::learn` finds the weights from examples and gives a network that can be read as
+above. Searching for weights is guesswork, and there may always be a better network. But
+the library works out what can be known exactly around that:
+
+- **The error of the result**, in fractions, after rounding the weights to simple ones.
+- **A floor that no model of any kind can go below**, because the same inputs came with
+  different outcomes. A network that reaches it is proved best.
+- **The best straight line**, to see whether the network was worth it.
+
+`cargo run --release --example train_a_network` trains on the two switches:
+
+```text
+  units  error  proved best  starts that got there
+  1      1/6    false        0 of 40
+  2      0      true         6 of 40
+  3      0      true         15 of 40
+  4      0      true         19 of 40
+```
+
+Most starts get stuck, so it takes many of them. And proved best on the examples does not
+mean that there is one answer. Trained from 30 seeds, 2 units come out perfect every time,
+but as two different functions: with both switches halfway, 25 say 0 and 5 say 1. The
+examples do not decide that.
+
+**A network with enough units also learns what is only luck.** Keep some cases apart, and
+compare it on them with something plain, like an average. That can come out against the
+network, and choosing the number of units on a few cases can go wrong as well.
+
+This is for small networks: at most 400 weights. With 168 cases, 2 inputs and 40 starts,
+6 units take about 2 seconds on a laptop.
 
 ## What would happen if
 
