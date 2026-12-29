@@ -124,6 +124,42 @@ what you have into what the wheel takes, 1/19 of every stake, and luck, which is
 All of this is for games with a last round. Without one, and with no limit to what you can owe,
 doubling does win.
 
+## Remembering less
+
+How little can you remember and still answer the question? Things can be put in one group if the
+answer hardly depends on which of them it was, and what that loses is a number of bits.
+`cargo run --release --example what_to_remember` puts together the two groups that cost the least,
+again and again. For the kidney stones on the front page:
+
+| groups | bits lost | bits for a new patient | told apart |
+|---|---|---|---|
+| 4 | 0 | 0.69058 | size and treatment |
+| 3 | 0.00056 | **0.68902** | size, and the treatment of small stones |
+| 2 | 0.00356 | 0.68976 | size |
+| 1 | 0.03413 | 0.71825 | nothing |
+
+So choosing a model and summing up what you know can be the same step. The bits lost are its
+`misfit`, and `unseen` says whether the detail was worth keeping. The search for the groups is part
+of the model, so it cannot profit from the patient that is left out.
+
+**Losses add up**, if each step sees only the result of the one before. So a long history can be
+summed up day by day, with a budget. A machine wears out, and a light warns of it, unreliably:
+
+| days | budget for each day, in bits | groups to remember | unknown today | lost, at most | really lost |
+|---|---|---|---|---|---|
+| 15 | 0.01 | 5 | 0.55424 | 0.09347 | 0.01421 |
+| 15 | 0.001 | 13 | 0.54181 | 0.01091 | 0.00179 |
+| 365 | 0.01 | 5 | 0.56633 | 2.94183 | ? |
+| 365 | 0.001 | 14 | 0.55272 | 0.31589 | ? |
+
+A year has 2^365 histories, and 14 groups do nearly as well as 41, which leave 0.55136 unknown. The
+limit is safe but very cautious for a long time, as old mistakes fade and it still counts them.
+
+**Judge a part by everything it bears on.** If the question is whether two coins differ, forgetting
+one seems to lose nothing as long as you look at that coin only. Together with the other, it loses
+the whole answer. In the machine, each day is judged by the state of the machine, because all that
+comes later depends on the past only through that.
+
 ## Seeing less
 
 A *view* is any arrow out of a space: one that merges points, forgets a factor, or
