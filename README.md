@@ -5,7 +5,7 @@ and Markov kernels as arrows between them. The mathematics is established; the
 point here is to make it something you can run. Answers are exact and can show
 their working.
 
-- **`iprob`**, the library: spaces and arrows, arrows with normal noise, commutative diagrams, hypothesis tests, comparison of
+- **`iprob`**, the library: spaces and arrows, arrows with normal noise, arrows that mix both, commutative diagrams, hypothesis tests, comparison of
   experiments, intervals and tests from counts, causal diagrams, classes of models,
   hidden variables, logistic regression, events, conditioning, best linear predictors, stochastic kernels, martingales,
   stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
@@ -66,7 +66,7 @@ be checked. `cargo run --example better_experiment` shows both kinds.
 
 These work on finite spaces and store whole tables, so they suit small models:
 an arrow may hold at most a million numbers. Of continuous distributions, only the
-normal ones are here, below, and games are not here yet. Among the trained models, all
+normal ones and mixtures of them are here, below, and games are not here yet. Among the trained models, all
 but decision trees have been connected to the picture.
 
 ## Drawings that commute
@@ -111,8 +111,30 @@ beats weighing them one at a time, and the program shows how to imitate the wors
 from the better one.
 
 An arrow may have at most 300 numbers on each side. `compare` needs noise in every
-direction. Finite and normal arrows cannot be mixed yet, so a `Sketch` only takes finite
-ones.
+direction.
+
+### Both at once
+
+A `Mixed` arrow carries a finite value and some numbers: for each value there is a list
+of `Gauss` arrows, each with a chance and a value that comes out. Finite arrows and
+`Gauss` arrows are both of this kind, so all of them can be joined, exactly.
+
+- `of_data` learns groups from labelled cases, each with its own mean and covariance.
+- `moments` splits the covariance into the part within groups and the part between them.
+- `when` takes in finite evidence, exactly.
+- `which` says which group some numbers come from. That takes square roots and
+  exponentials, which are no fractions, so it gives a range for each chance that is
+  certain to hold it. The ends are at most a few trillionths apart.
+
+In `cargo run --example which_group`, a bird with a bill of 42 mm is tall with
+probability 26.0%, and 61.2% if it lives in the south.
+
+If two groups have the same noise, `which` is logistic regression: the logarithm of the
+odds is a straight line in the numbers.
+
+Numbers cannot change the chances of a finite value inside these arrows, so a threshold
+is not one of them. Groups are not learned from cases without labels, and a `Sketch`
+only takes finite arrows.
 
 ## What would happen if
 

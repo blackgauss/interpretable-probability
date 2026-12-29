@@ -30,7 +30,7 @@ type Matrix = Vec<Vec<Rational>>;
 const WIDEST: usize = 300;
 
 /// An arrow `x -> A x + b + noise` between named numbers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Gauss {
     from: Vec<String>,
     to: Vec<String>,
@@ -410,6 +410,30 @@ impl Gauss {
             Some((x, rank)) if rank == self.to.len() => Ok(x),
             _ => Err(Error::Malformed("there has to be noise in every direction".into())),
         }
+    }
+
+    /// What the density of a distribution at `x` is made of: the determinant of its
+    /// covariance `S`, and `(x - mean)' S^-1 (x - mean)`. It is the exponential of minus
+    /// half the second, over the square root of the first, up to a constant.
+    pub(crate) fn density(&self, x: &[Rational]) -> Result<(Rational, Rational)> {
+        let n = self.to.len();
+        let away: Vec<Rational> = x.iter().zip(&self.shift).map(|(x, m)| x - m).collect();
+        // clearing the column below each number of the diagonal does both at once
+        let mut rows: Matrix = self.noise.iter().zip(&away).map(|(r, a)| [r.as_slice(), std::slice::from_ref(a)].concat()).collect();
+        let (mut spread, mut far) = (rat_one(), rat_zero());
+        for k in 0..n {
+            let line = rows[k].clone();
+            if line[k] == rat_zero() {
+                return Err(Error::Malformed("there has to be noise in every direction of what was seen".into()));
+            }
+            spread *= &line[k];
+            far += &line[n] * &line[n] / &line[k];
+            for row in &mut rows[k + 1..] {
+                let by = &row[k] / &line[k];
+                row.iter_mut().zip(&line).for_each(|(x, l)| *x -= &by * l);
+            }
+        }
+        Ok((spread, far))
     }
 
     /// Whether the experiment `self` is at least as good as `other`, for the same truth

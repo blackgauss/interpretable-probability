@@ -20,7 +20,7 @@
 //! [`hidden`] deals with what no data show directly. [`logistic`] has arrows given by a
 //! formula instead of a table. [`sketch`] has commutative diagrams, which can be checked
 //! and completed. [`gauss`] does for normal distributions what [`arrow`] does for finite
-//! spaces.
+//! spaces, and [`mixed`] has arrows with a finite value and numbers at once.
 //!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
@@ -47,6 +47,7 @@ pub mod gauss;
 pub mod hidden;
 mod linear;
 pub mod logistic;
+pub mod mixed;
 pub mod sample;
 pub mod sketch;
 
@@ -60,6 +61,7 @@ pub use explain::{explain, Explanation, Term};
 pub use gauss::{Gauss, GaussComparison, GaussInverse};
 pub use hidden::{HiddenClass, Learned, Meaning};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
+pub use mixed::{Mixed, Moments, Part};
 pub use sketch::{Filled, Mismatch, Never, Sketch};
 pub use sample::{
     Estimate, Frequency, SampleStats, VectorStats, sample_estimate, sample_frequency,
