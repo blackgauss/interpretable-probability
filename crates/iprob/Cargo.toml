@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 num-bigint = { workspace = true }
+num-integer = { workspace = true }
 num-rational = { workspace = true }
 rayon = { workspace = true }
 rand = { workspace = true }

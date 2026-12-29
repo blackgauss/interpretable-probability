@@ -343,6 +343,25 @@ produce exactly the same data, which is why no method can do better without
 assuming more. If the instrument cannot be a valid one, it says so, with the
 combination of the data that gives it away.
 
+### How large a diagram can be
+
+The size of a diagram matters less than how tangled it is. `joint` and `given` never write
+out the whole distribution: they leave out what cannot affect the answer, and
+add up the rest one variable at a time, in the best order that a few simple rules find.
+The answers are exact fractions all the same. `cargo run --release --example how_large`
+asks for the chance of the last variable:
+
+| yes/no variables | the largest table needed | time |
+|---|---|---|
+| a chain of 1,000 | 4 | 0.1 s |
+| a grid of 100 by 10 | 2,048 | 1.1 s |
+| a grid of 16 by 16 | 131,072 | 0.2 s |
+| a grid of 24 by 24 | 33,554,432 | refused, as the limit is a million |
+| the same, asking what follows once its end is known | 2 | under 0.01 s |
+
+In the last row, the one known value cuts the whole grid off from the question. A question
+that is too large is refused before any arithmetic is done.
+
 `separated` reads independence off the shape of a diagram. `adjustment` uses the
 back-door criterion, so `None` means that adjusting will not do, not that the
 effect cannot be found in another way.

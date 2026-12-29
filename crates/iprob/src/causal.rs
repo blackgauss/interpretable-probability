@@ -25,6 +25,7 @@
 
 use crate::arrow::{Inverse, MAX_ENTRIES};
 use crate::counts::Interval;
+use crate::eliminate::{eliminate, in_whole_numbers, relevant, Number, Table};
 use crate::linear::{minimise, Solution};
 use crate::{rat_int, rat_one, rat_zero, Arrow, Error, Rational, Result, Space};
 use std::collections::BTreeSet;
@@ -42,12 +43,6 @@ pub(crate) struct Variable {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Diagram {
     pub(crate) variables: Vec<Variable>,
-}
-
-/// A table over some of the variables, the last varying fastest.
-struct Table {
-    over: Vec<usize>,
-    values: Vec<Rational>,
 }
 
 impl Diagram {
@@ -129,100 +124,70 @@ impl Diagram {
     /// it is loosely connected.
     pub fn joint(&self, names: &[&str]) -> Result<Arrow> {
         let keep = self.distinct(names)?;
-        Arrow::state(&self.product(&keep), &self.eliminate(&keep, &[])?)
+        let tables = self.tables(&keep, &[]);
+        let shares = match in_whole_numbers(&tables) {
+            Some((tables, under)) => self.shares(tables, &keep, Some(under))?,
+            None => self.shares(tables, &keep, Some(rat_one()))?,
+        };
+        Arrow::state(&self.product(&keep), &shares)
     }
 
     /// The distribution of `targets` when these variables were seen to have these
     /// values. Like [`Diagram::joint`], it suits large diagrams that are loosely
-    /// connected, such as a long sequence.
+    /// connected, such as a long sequence. Parts that what was seen cuts off from the
+    /// targets are left out, however tangled they are.
     pub fn given(&self, seen: &[(&str, &str)], targets: &[&str]) -> Result<Arrow> {
         let names: Vec<&str> = seen.iter().map(|s| s.0).chain(targets.iter().copied()).collect();
         let all = self.distinct(&names)?;
         let (known, keep) = all.split_at(seen.len());
         let value = |(&v, s): (&usize, &(&str, &str))| Ok((v, self.variables[v].space.point(s.1)?));
         let known: Vec<(usize, usize)> = known.iter().zip(seen).map(value).collect::<Result<_>>()?;
-        let shares = self.eliminate(keep, &known)?;
-        let total: Rational = shares.iter().sum();
-        if total == rat_zero() {
+        let tables = relevant(self.tables(keep, &known), keep, |v| self.variables[v].space.size());
+        let shares = match in_whole_numbers(&tables) {
+            Some((tables, _)) => self.shares(tables, keep, None)?,
+            None => self.shares(tables, keep, None)?,
+        };
+        Arrow::state(&self.product(keep), &shares)
+    }
+
+    /// The arrows that bear on `keep` and the `known` values, cut down to what agrees with
+    /// those values.
+    fn tables(&self, keep: &[usize], known: &[(usize, usize)]) -> Vec<Table<Rational>> {
+        let value = |v: usize| known.iter().find(|k| k.0 == v).map(|k| k.1);
+        let needed = self.ancestors(&keep.iter().copied().chain(known.iter().map(|k| k.0)).collect::<Vec<_>>());
+        let table = |v: usize| {
+            let rows = self.variables[v].arrow.kernel().rows();
+            let (mut cells, mut over, mut by) = (vec![0], vec![], 1);
+            for &u in self.variables[v].causes.iter().chain([&v]).rev() {
+                let size = self.variables[u].space.size();
+                match value(u) {
+                    Some(x) => cells.iter_mut().for_each(|c| *c += x * by),
+                    None => {
+                        cells = (0..size).flat_map(|x| cells.iter().map(move |c| c + x * by)).collect();
+                        over.insert(0, u);
+                    }
+                }
+                by *= size;
+            }
+            let wide = rows[0].len();
+            Table { over, values: cells.into_iter().map(|c| rows[c / wide][c % wide].clone()).collect() }
+        };
+        needed.into_iter().map(table).collect()
+    }
+
+    /// The chance of each combination of values of `keep`: what the tables give, divided
+    /// by `under`, or by its sum if that is not given.
+    fn shares<N: Number>(&self, tables: Vec<Table<N>>, keep: &[usize], under: Option<N>) -> Result<Vec<Rational>> {
+        let found = eliminate(tables, keep, |v| self.variables[v].space.size())?;
+        let total = under.unwrap_or_else(|| {
+            let mut total = N::whole(0);
+            found.iter().for_each(|x| total += x);
+            total
+        });
+        if total == N::whole(0) {
             return Err(Error::Malformed("what was seen is impossible in this model".into()));
         }
-        Arrow::state(&self.product(keep), &shares.iter().map(|s| s / &total).collect::<Vec<_>>())
-    }
-
-    /// The chance of each combination of values of `keep` together with the `known`
-    /// values.
-    fn eliminate(&self, keep: &[usize], known: &[(usize, usize)]) -> Result<Vec<Rational>> {
-        let needed = self.ancestors(&keep.iter().copied().chain(known.iter().map(|k| k.0)).collect::<Vec<_>>());
-        let value = |v: usize| known.iter().find(|k| k.0 == v).map(|k| k.1);
-        let size = |v: usize| self.variables[v].space.size();
-        let mut tables: Vec<Table> = needed
-            .iter()
-            .map(|&v| {
-                let over: Vec<usize> = self.variables[v].causes.iter().copied().chain([v]).collect();
-                let values = self.variables[v].arrow.kernel().rows().concat();
-                // keep only what agrees with the known values
-                let space = self.product(&over);
-                let agrees = |i: &usize| {
-                    space.split(*i).iter().zip(&over).all(|(&x, &v)| value(v).is_none_or(|k| k == x))
-                };
-                let values = match over.iter().any(|&v| value(v).is_some()) {
-                    true => (0..values.len()).filter(agrees).map(|i| values[i].clone()).collect(),
-                    false => values,
-                };
-                Table { over: over.into_iter().filter(|&v| value(v).is_none()).collect(), values }
-            })
-            .collect();
-        let mut hidden: Vec<usize> = needed.into_iter().filter(|&v| !keep.contains(&v) && value(v).is_none()).collect();
-        while !hidden.is_empty() {
-            // the one whose removal makes the smallest table
-            let around = |v: usize| -> BTreeSet<usize> {
-                tables.iter().filter(|t| t.over.contains(&v)).flat_map(|t| t.over.iter().copied()).collect()
-            };
-            let cost = |v: usize| around(v).into_iter().fold(1usize, |n, u| n.saturating_mul(size(u)));
-            let k = (0..hidden.len()).min_by_key(|&k| cost(hidden[k])).expect("one is left");
-            let v = hidden.swap_remove(k);
-            let mut over: Vec<usize> = around(v).into_iter().filter(|&u| u != v).collect();
-            over.push(v);
-            let (with, without) = tables.into_iter().partition(|t| t.over.contains(&v));
-            let product = self.multiply(with, &over)?;
-            tables = without;
-            over.pop();
-            let values = product.chunks(size(v)).map(|c| c.iter().sum()).collect();
-            tables.push(Table { over, values });
-        }
-        self.multiply(tables, keep)
-    }
-
-    /// The product of the tables, laid out over the variables `over`.
-    fn multiply(&self, tables: Vec<Table>, over: &[usize]) -> Result<Vec<Rational>> {
-        let space = self.product(over);
-        if space.size() > MAX_ENTRIES {
-            return Err(Error::Malformed(format!(
-                "this needs a table of {} numbers; the limit is {MAX_ENTRIES}",
-                space.size()
-            )));
-        }
-        let places: Vec<Vec<(usize, usize)>> = tables
-            .iter()
-            .map(|t| {
-                let place = |v: &usize| over.iter().position(|u| u == v).expect("covered");
-                t.over.iter().map(|v| (place(v), self.variables[*v].space.size())).collect()
-            })
-            .collect();
-        Ok((0..space.size())
-            .map(|i| {
-                let at = space.split(i);
-                let mut value = rat_one();
-                for (table, places) in tables.iter().zip(&places) {
-                    let entry = &table.values[places.iter().fold(0, |k, &(p, n)| k * n + at[p])];
-                    if *entry == rat_zero() {
-                        return rat_zero();
-                    }
-                    value *= entry;
-                }
-                value
-            })
-            .collect())
+        Ok(found.into_iter().map(|x| x.part(&total)).collect())
     }
 
     /// What is seen of `targets` where `known` has been seen: an arrow from the
@@ -637,6 +602,122 @@ mod tests {
         let names: Vec<String> = (0..60).map(|k| k.to_string()).collect();
         let all: Vec<&str> = names.iter().map(String::as_str).collect();
         assert!(d.joint(&all).unwrap_err().to_string().contains("the limit is"));
+    }
+
+    /// Any sizes, many zeros, and answers by adding up every outcome.
+    #[test]
+    fn leaving_parts_out_changes_no_answer_and_hides_nothing_impossible() {
+        let g = &mut rng(15);
+        let (mut answered, mut impossible, mut cut) = (0, 0, 0);
+        for _ in 0..400 {
+            let n = g.random_range(2..7);
+            let mut d = Diagram::new();
+            for name in &NAMES[..n] {
+                let causes: Vec<&str> = d.variables.iter().map(|v| v.space.name()).filter(|_| g.random_range(0..5) < 2)
+                    .map(|c| *NAMES.iter().find(|n| **n == c).unwrap()).collect();
+                let space = Space::numbered(name, g.random_range(1..4)).unwrap();
+                let source = d.product(&d.distinct(&causes).unwrap());
+                let arrow = random(g, &source, &space);
+                d = d.with(&space, &causes, arrow.kernel().rows()).unwrap();
+            }
+            let every = d.product(&(0..n).collect::<Vec<_>>());
+            let mut order: Vec<usize> = (0..n).collect();
+            (0..n).for_each(|i| order.swap(i, g.random_range(i..n)));
+            let (known, rest) = order.split_at(g.random_range(1..n));
+            let keep = &rest[..g.random_range(0..=rest.len())];
+            let at: Vec<usize> = known.iter().map(|&v| g.random_range(0..d.variables[v].space.size())).collect();
+            let mut want = vec![rat_zero(); d.product(keep).size()];
+            for i in 0..every.size() {
+                let x = every.split(i);
+                if known.iter().zip(&at).any(|(&v, &a)| x[v] != a) {
+                    continue;
+                }
+                let factor = |v: usize| {
+                    let var = &d.variables[v];
+                    let row = var.causes.iter().fold(0, |k, &c| k * d.variables[c].space.size() + x[c]);
+                    var.arrow.at(row)[x[v]].clone()
+                };
+                let k = keep.iter().fold(0, |k, &v| k * d.variables[v].space.size() + x[v]);
+                want[k] += (0..n).map(factor).product::<Rational>();
+            }
+            let total: Rational = want.iter().sum();
+            let labels: Vec<String> = at.iter().map(|a| a.to_string()).collect();
+            let seen: Vec<(&str, &str)> = known.iter().zip(&labels).map(|(&v, l)| (NAMES[v], l.as_str())).collect();
+            let names: Vec<&str> = keep.iter().map(|&v| NAMES[v]).collect();
+            let known: Vec<(usize, usize)> = known.iter().copied().zip(at).collect();
+            let tables = d.tables(keep, &known);
+            let size = |v: usize| d.variables[v].space.size();
+            // both kinds of number, with nothing left out
+            let (ints, under) = in_whole_numbers(&tables).unwrap();
+            assert_eq!(d.shares(tables.clone(), keep, Some(rat_one())).unwrap(), want);
+            assert_eq!(d.shares(ints, keep, Some(under)).unwrap(), want);
+            cut += (relevant(tables.clone(), keep, size).len() < tables.len()) as usize;
+            match d.given(&seen, &names) {
+                Ok(found) => {
+                    answered += 1;
+                    assert_eq!(found.at(0), want.iter().map(|w| w / &total).collect::<Vec<_>>());
+                }
+                Err(_) => {
+                    impossible += 1;
+                    assert_eq!(total, rat_zero());
+                }
+            }
+        }
+        assert!(answered > 100 && impossible > 50 && cut > 50, "{answered} {impossible} {cut}");
+    }
+
+    /// A square of variables, each made from the one above and the one to the left.
+    fn square(n: usize, first: [i64; 2]) -> Diagram {
+        let two = |name: &str| Space::numbered(name, 2).unwrap();
+        let mut d = Diagram::new();
+        for (i, j) in (0..n * n).map(|k| (k / n, k % n)) {
+            let mut causes = vec![];
+            (i > 0).then(|| causes.push(format!("{} {j}", i - 1)));
+            (j > 0).then(|| causes.push(format!("{i} {}", j - 1)));
+            let causes: Vec<&str> = causes.iter().map(String::as_str).collect();
+            let rows: Vec<Vec<Rational>> = match causes.len() {
+                0 => vec![vec![r(first[0], 7), r(first[1], 7)]],
+                1 => vec![vec![r(1, 1), r(0, 1)], vec![r(2, 5), r(3, 5)]],
+                _ => vec![vec![r(1, 1), r(0, 1)], vec![r(1, 3), r(2, 3)], vec![r(3, 4), r(1, 4)], vec![r(1, 2), r(1, 2)]],
+            };
+            d = d.with(&two(&format!("{i} {j}")), &causes, &rows).unwrap();
+        }
+        let last = format!("{} {}", n - 1, n - 1);
+        let copy = [vec![r(1, 1), r(0, 1)], vec![r(0, 1), r(1, 1)]];
+        d.with(&two("now"), &[&last], &copy).unwrap()
+            .with(&two("next"), &["now"], &[vec![r(1, 4), r(3, 4)], vec![r(2, 9), r(7, 9)]]).unwrap()
+    }
+
+    #[test]
+    fn a_tangled_past_does_not_matter_once_the_present_is_known() {
+        let past = square(30, [3, 4]);
+        assert!(past.joint(&["now"]).unwrap_err().to_string().contains("the limit is"));
+        assert_eq!(past.given(&[("now", "1")], &["next"]).unwrap().at(0), [r(2, 9), r(7, 9)]);
+        // if it starts at 0, all of it is 0, and a 1 now is impossible
+        let still = square(6, [7, 0]);
+        let error = still.given(&[("now", "1")], &["next"]).unwrap_err().to_string();
+        assert!(error.contains("impossible"), "{error}");
+        assert_eq!(still.given(&[("now", "0")], &["next"]).unwrap().at(0), [r(1, 4), r(3, 4)]);
+    }
+
+    /// Rows with large and unlike denominators, for which there are no whole numbers.
+    #[test]
+    fn awkward_fractions_give_the_same_answers() {
+        let g = &mut rng(16);
+        let mut d = Diagram::new().with(&Space::numbered("a", 40).unwrap(), &[], &[vec![r(1, 40); 40]]).unwrap();
+        let mut row = || {
+            let n = g.random_range(1_000_000_000_000i64..2_000_000_000_000);
+            let k = g.random_range(1..n);
+            vec![r(k, n), r(n - k, n)]
+        };
+        let (b, c): (Vec<_>, Vec<_>) = ((0..40).map(|_| row()).collect(), (0..2).map(|_| row()).collect());
+        d = d.with(&Space::numbered("b", 2).unwrap(), &["a"], &b).unwrap();
+        d = d.with(&Space::numbered("c", 2).unwrap(), &["b"], &c).unwrap();
+        assert!(in_whole_numbers(&d.tables(&[2], &[])).is_none());
+        let b0 = b.iter().map(|row| &row[0]).sum::<Rational>() / rat_int(40);
+        let c0 = &b0 * &c[0][0] + (rat_one() - &b0) * &c[1][0];
+        assert_eq!(d.joint(&["c"]).unwrap().at(0)[0], c0);
+        assert_eq!(d.given(&[("c", "0")], &["b"]).unwrap().at(0)[0], &b0 * &c[0][0] / c0);
     }
 
     fn independent(d: &Diagram, a: &str, b: &str, known: &[&str]) -> bool {

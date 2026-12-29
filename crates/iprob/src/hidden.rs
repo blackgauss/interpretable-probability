@@ -28,6 +28,7 @@
 //! ```
 
 use crate::arrow::MAX_ENTRIES;
+use crate::eliminate::order;
 use crate::{rat_f64, rat_int, rat_one, rat_zero, Arrow, Counts, Diagram, Error, ModelClass, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -266,19 +267,16 @@ impl HiddenClass {
             overs.push(over);
         }
         let mut live: Vec<usize> = (0..loads.len()).collect();
-        let mut hidden: Vec<usize> = needed.into_iter().filter(|&v| self.hidden[v]).collect();
+        let hidden: Vec<usize> = needed.into_iter().filter(|&v| self.hidden[v]).collect();
+        let (order, largest) = order(overs.clone(), hidden, size);
+        if largest > MAX_ENTRIES {
+            return Err(Error::Malformed("the hidden variables are too closely connected".into()));
+        }
         let mut steps = vec![];
-        while !hidden.is_empty() {
-            let around = |v: usize| -> BTreeSet<usize> {
-                live.iter().map(|&t| &overs[t]).filter(|o| o.contains(&v)).flatten().copied().collect()
-            };
-            let cost = |v: usize| around(v).into_iter().fold(1usize, |n, u| n.saturating_mul(size(u)));
-            let k = (0..hidden.len()).min_by_key(|&k| cost(hidden[k])).expect("one is left");
-            let v = hidden.swap_remove(k);
-            if cost(v) > MAX_ENTRIES {
-                return Err(Error::Malformed("the hidden variables are too closely connected".into()));
-            }
-            let mut over: Vec<usize> = around(v).into_iter().filter(|&u| u != v).collect();
+        for v in order {
+            let around: BTreeSet<usize> =
+                live.iter().map(|&t| &overs[t]).filter(|o| o.contains(&v)).flatten().copied().collect();
+            let mut over: Vec<usize> = around.into_iter().filter(|&u| u != v).collect();
             over.push(v);
             let (inputs, rest): (Vec<usize>, Vec<usize>) = live.iter().partition(|&&t| overs[t].contains(&v));
             let maps = inputs

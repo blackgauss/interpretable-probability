@@ -55,6 +55,7 @@ pub mod change;
 pub mod classes;
 pub mod counts;
 pub mod decide;
+mod eliminate;
 pub mod explain;
 pub mod formula;
 pub mod gauss;
