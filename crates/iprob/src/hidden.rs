@@ -384,8 +384,9 @@ impl HiddenClass {
 
     /// The natural logarithm of the chance that a model of this class gives to a case, on
     /// average: how well it fits. More is better. Divide it by `-ln 2` for bits, as
-    /// [`HiddenClass::unseen`] and [`crate::misfit`] use, where less is better. On cases that it did not learn from, this tells how
-    /// many hidden values are worth having. It is minus infinity if a case is
+    /// [`crate::misfit`] uses, where less is better. On cases that it did not learn from, this
+    /// tells how many hidden values are worth having. For counts, [`crate::unseen()`] with
+    /// [`HiddenClass::predict`] leaves each draw out in turn. It is minus infinity if a case is
     /// impossible in the model.
     pub fn score(&self, model: &Diagram, cases: &[Vec<usize>]) -> Result<f64> {
         Ok(self.average(&self.arrows(model)?, &self.cases(cases)?))
@@ -505,45 +506,6 @@ impl HiddenClass {
         let bits = change(&seen, &data)?.bits();
         let bits = bits.ok_or_else(|| Error::Malformed("every model found rules out some of the data".into()))?;
         Ok(AtMost { model, bits, settled })
-    }
-
-    /// How many bits it takes on average to tell a draw that the model has not seen, as
-    /// [`ModelClass::unseen`] does: **all of its variables**. For one of them, given the others,
-    /// use [`crate::unseen()`] with [`HiddenClass::predict`]. The two can be compared if the same variables are seen
-    /// and `extra` is the same. So this tells whether something hidden helps to predict,
-    /// or only fits this sample better.
-    ///
-    /// Each draw is left out in turn, and a model is searched for from scratch with the
-    /// others, from `tries` starts. `extra` is added to how often each entry of each arrow
-    /// was used, also for the hidden ones. **A small difference can be luck.**
-    ///
-    /// All searches begin at the same starts, so that they tend to end at the same kind of
-    /// model. If they do not, the result can be off, and even be too good. So use several
-    /// starts, and see whether another `seed` gives the same.
-    ///
-    /// Draws that are alike are done together. The time grows with the square of how many
-    /// different ones there are.
-    pub fn unseen(&self, counts: &Counts, extra: &Rational, tries: usize, seed: u64) -> Result<f64> {
-        if *extra <= rat_zero() {
-            return Err(Error::Malformed("the extra counts must be more than 0".into()));
-        }
-        let all = self.counted(counts)?;
-        if all.total < 2.0 {
-            return Err(Error::Malformed("it takes at least two draws to leave one out".into()));
-        }
-        // Each search gets the same seed. With different ends, this would mix several models.
-        let one = |i: usize| -> Result<f64> {
-            let (case, often) = &all.different[i];
-            let mut rest = all.different.clone();
-            rest[i].1 -= 1.0;
-            if rest[i].1 == 0.0 {
-                rest.remove(i);
-            }
-            let (arrows, _, _) = self.climb(&self.planned(rest)?, rat_f64(extra), tries, seed)?;
-            Ok(-often * all.plans[&case.len()].run(&arrows, case, None))
-        };
-        let sums: Vec<f64> = (0..all.different.len()).into_par_iter().map(one).collect::<Result<_>>()?;
-        Ok(sums.iter().sum::<f64>() / all.total / std::f64::consts::LN_2)
     }
 
     fn rows(&self, at: usize) -> usize {
@@ -1045,8 +1007,9 @@ mod tests {
             let apart = ["a", "b", "c"].iter().fold(ModelClass::new(), |m, n| m.with(&two(n), &[]).unwrap());
             let chain = ModelClass::new().with(&two("a"), &[]).unwrap().with(&two("b"), &["a"]).unwrap().with(&two("c"), &["b"]).unwrap();
             for (hidden, class) in [(apart.hide(&[]).unwrap(), &apart), (chain.hide(&[]).unwrap(), &chain)] {
-                let unseen = hidden.unseen(&counts, &extra, 1, 1).unwrap();
-                assert!((unseen - class.unseen(&counts, &extra).unwrap().value()).abs() < 1e-9);
+                let unseen = crate::unseen(|c| hidden.predict(c, &extra, 1, 1), &counts).unwrap().value();
+                // the model is rounded to millionths
+                assert!((unseen - class.unseen(&counts, &extra).unwrap().value()).abs() < 1e-5);
                 let data = counts.frequencies().unwrap();
                 let (near, best) = (hidden.gap(&data, 1, 1).unwrap(), class.gap(&data).unwrap().total());
                 // only rounded to millionths
@@ -1111,8 +1074,9 @@ mod tests {
         assert_eq!(class.learn(&[vec![]], 1, 0).unwrap().score, 0.0);
         let half = Rational::new(1.into(), 2.into());
         let counts = |n| Counts::drawn(&two("a").times(&two("b")), &[n, 0, 0, 0]).unwrap();
-        assert!(class.unseen(&counts(1), &half, 1, 0).is_err() && class.unseen(&counts(2), &rat_zero(), 1, 0).is_err());
-        assert!(class.unseen(&counts(2), &half, 0, 0).is_err() && class.unseen(&counts(2), &half, 1, 0).is_ok());
+        let unseen = |counts: &Counts, extra: &Rational, tries| crate::unseen(|c| class.predict(c, extra, tries, 0), counts);
+        assert!(unseen(&counts(1), &half, 1).is_err());
+        assert!(unseen(&counts(2), &half, 0).is_err() && unseen(&counts(2), &half, 1).is_ok());
         let data = counts(1).frequencies().unwrap();
         assert!(class.gap(&data, 0, 0).is_err() && class.gap(&Arrow::uniform(&two("a")).unwrap(), 1, 0).is_err());
         let other = Space::numbered("b", 3).unwrap();

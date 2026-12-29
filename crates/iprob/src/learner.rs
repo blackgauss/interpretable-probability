@@ -82,8 +82,11 @@ pub fn misfit(learn: impl Fn(&Counts) -> Result<Arrow>, counts: &Counts) -> Resu
 }
 
 /// How many bits it takes on average to tell the target of a draw, given its source, that the
-/// model has not seen. ([`ModelClass::unseen`] counts all variables, so do not compare the two.) Each draw is left out in turn, and the model learns from all the others. Less is
-/// better, and any models can be compared on the same counts.
+/// model has not seen. Each draw is left out in turn, and the model learns from all the others.
+/// Less is better, and any models can be compared on the same counts.
+///
+/// [`ModelClass::unseen`] counts all variables. This gives the same if the source of the counts
+/// is a single point, as then all variables are in the target. Otherwise, do not compare them.
 ///
 /// Draws that are alike are done together, so the model learns once for each cell with draws
 /// in it. **A model that was made up after looking at the draws is flattered**, as it has seen
@@ -329,16 +332,6 @@ mod tests {
             }
             assert_eq!(unseen(predict, &split).unwrap().plus(&Bits::sum(told)), class.unseen(&counts, &extra).unwrap());
         }
-    }
-
-    #[test]
-    fn hidden_groups_agree_with_their_own_score() {
-        let class = HiddenClass::mixture(&two("g"), &[two("a"), two("b"), two("c")]).unwrap();
-        let all = two("a").times(&two("b")).times(&two("c"));
-        let counts = Counts::drawn(&all, &[30, 9, 7, 12, 6, 11, 10, 40]).unwrap();
-        let own = class.unseen(&counts, &r(1, 2), 5, 3).unwrap();
-        let general = unseen(|c: &Counts| class.predict(c, &r(1, 2), 5, 3), &counts).unwrap().value();
-        assert!((own - general).abs() < 1e-5, "{own} {general}"); // rounded to millionths
     }
 
     /// With one choice as input, weights can give any table. Then they are frequencies.

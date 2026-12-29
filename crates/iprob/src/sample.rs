@@ -21,7 +21,7 @@ const CHUNK_TARGET: u64 = 1 << 20;
 const MAX_CHUNKS: u64 = 512;
 
 /// The number of chunks the sample of `n` draws is cut into.
-pub fn chunks_for(n: u64) -> usize {
+pub(crate) fn chunks_for(n: u64) -> usize {
     if n == 0 {
         return 1;
     }
@@ -29,7 +29,7 @@ pub fn chunks_for(n: u64) -> usize {
 }
 
 /// The `[lo, hi)` range of chunk `c` of a sample of `n` draws.
-pub fn chunk_bounds(n: u64, chunks: usize, c: usize) -> (u64, u64) {
+pub(crate) fn chunk_bounds(n: u64, chunks: usize, c: usize) -> (u64, u64) {
     let k = chunks as u64;
     let base = n / k;
     let rem = (n % k) as usize;
@@ -40,7 +40,7 @@ pub fn chunk_bounds(n: u64, chunks: usize, c: usize) -> (u64, u64) {
 
 /// The seed of chunk `c`: `seed` mixed with the chunk index, so that chunks are
 /// independent streams and the whole thing is reproducible.
-pub fn chunk_seed(seed: u64, c: usize) -> u64 {
+pub(crate) fn chunk_seed(seed: u64, c: usize) -> u64 {
     const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
     const MIX: u64 = 0x853C_49E6_748F_EA9B;
     seed.wrapping_mul(GOLDEN).wrapping_add((c as u64).wrapping_mul(MIX))
@@ -203,7 +203,7 @@ pub fn pick(cdf: &[f64], u: f64) -> usize {
 /// distribution rather than branching through a binary search, which is the
 /// cheaper of the two there.
 #[inline]
-pub fn pick_linear(cdf: &[f64], u: f64) -> usize {
+pub(crate) fn pick_linear(cdf: &[f64], u: f64) -> usize {
     if cdf.len() <= 32 {
         let mut j = 0usize;
         for (k, &c) in cdf.iter().enumerate() {
@@ -239,7 +239,7 @@ fn thresholds(cdf: &[f64]) -> Vec<u64> {
 /// loop 1.13·10^9 draws/s, a four-accumulator version 7.6·10^8, a binary search
 /// 8.9·10^8.
 #[inline]
-pub fn pick_bits(t: &[u64], u: u64) -> usize {
+pub(crate) fn pick_bits(t: &[u64], u: u64) -> usize {
     if t.len() <= 32 {
         let mut j = 0usize;
         for &c in t {

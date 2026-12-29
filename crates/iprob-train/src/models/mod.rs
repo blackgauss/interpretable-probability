@@ -38,15 +38,6 @@ pub mod markov_chain;
 pub mod naive_bayes;
 pub mod ridge;
 
-/// Every model named by the JSON format, in documented order.
-pub const MODELS: [&str; 5] = [
-    "linear_regression",
-    "ridge",
-    "naive_bayes",
-    "markov_chain",
-    "decision_tree",
-];
-
 /// The interface implemented by each model file.
 ///
 /// The `evaluation` in the returned [`ModelFit`] is indexed like the original

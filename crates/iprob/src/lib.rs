@@ -349,7 +349,8 @@ pub fn classification(f: &[usize]) -> AtomSpace {
 
 /// A measurable function into a finite target: `f` is constant on each atom of
 /// `space`.
-pub fn is_measurable(f: &[usize], space: &AtomSpace) -> bool {
+#[cfg(test)]
+pub(crate) fn is_measurable(f: &[usize], space: &AtomSpace) -> bool {
     if f.len() != space.n() {
         return false;
     }
@@ -504,7 +505,8 @@ pub fn pushforward(mu: &Measure, f: &[usize]) -> Vec<Rational> {
     out
 }
 
-/// The mean vector and the covariance matrix of a vector of random variables.
+/// The mean vector and the covariance matrix of a vector of random variables. The
+/// covariance is positive semi-definite.
 /// `xs[a]` is variable `a` over the atoms.
 pub fn moments(mu: &Measure, xs: &[Vec<Rational>]) -> Result<(Vec<Rational>, Vec<Vec<Rational>>)> {
     let n = mu.n();
@@ -537,13 +539,6 @@ pub fn moments(mu: &Measure, xs: &[Vec<Rational>]) -> Result<(Vec<Rational>, Vec
         }
     }
     Ok((means, cov))
-}
-
-/// The covariance matrix alone. It is positive semi-definite. There are no
-/// eigenvalues here: those of a rational matrix are usually not rational, so the
-/// exact engine could not return them.
-pub fn covariance(mu: &Measure, xs: &[Vec<Rational>]) -> Result<Vec<Vec<Rational>>> {
-    Ok(moments(mu, xs)?.1)
 }
 
 // ------------------------------------------------------- conditioning
@@ -581,11 +576,9 @@ pub fn conditional_expectation(
 /// otherwise. Applied to the *density* `μ ∘ f` it gives
 /// [`conditional_expectation`], `(P (μ∘f))_i = Σ_{j∈atom} μ_j f_j / μ(atom)`.
 /// Applied to `f` itself it gives the atom sum rescaled by `1/μ(atom)`, which is
-/// `E[f | G]` exactly when the measure is uniform on the atoms;
-/// [`projection_matrix_l2`] is the matrix that gives `E[f | G]` from `f` for any
-/// measure. The two agree exactly when every outcome has weight 1, so that each
-/// atom has mass equal to its size.
-pub fn projection_matrix(mu: &Measure, g: &AtomSpace) -> Vec<Vec<Rational>> {
+/// `E[f | G]` exactly when every outcome has weight 1, so that each atom has mass
+/// equal to its size. For any other measure, use [`conditional_expectation`].
+pub(crate) fn projection_matrix(mu: &Measure, g: &AtomSpace) -> Vec<Vec<Rational>> {
     let n = mu.n();
     // an out-of-range atom index would index past `p`; skip it rather than panic
     if g.atoms().iter().flatten().any(|&i| i >= n) {
@@ -611,7 +604,8 @@ pub fn projection_matrix(mu: &Measure, g: &AtomSpace) -> Vec<Vec<Rational>> {
 /// μ_j / μ(atom(i))` when `i` and `j` lie in the same atom of `G`, and 0
 /// otherwise, so that `P f = E[f | G]` for every `f` and every measure. The two
 /// matrices agree exactly when every outcome has weight 1.
-pub fn projection_matrix_l2(mu: &Measure, g: &AtomSpace) -> Vec<Vec<Rational>> {
+#[cfg(test)]
+pub(crate) fn projection_matrix_l2(mu: &Measure, g: &AtomSpace) -> Vec<Vec<Rational>> {
     let n = mu.n();
     let mut p = vec![vec![rat_zero(); n]; n];
     for atom in g.atoms() {
@@ -645,8 +639,7 @@ pub struct Blp {
     /// The *expectation of the residual*, `E[Y − (α + β·X)]`, not its square:
     /// zero under a normalised measure, which is the orthogonality the projection
     /// is named for, and 7228/870221 on the grid whose measure sums to 101/100.
-    /// It is 0 for a measure of total mass 1. For the mean squared error, use
-    /// [`blp_mean_squared_error`].
+    /// It is 0 for a measure of total mass 1. It is not the mean squared error.
     pub error: Rational,
 }
 
@@ -654,7 +647,8 @@ pub struct Blp {
 /// `E[(y − α − β·X)²]` under the measure as given — the Schur complement of the
 /// covariance matrix. [`Blp::error`] is a different quantity: the expectation of
 /// the residual itself, not of its square.
-pub fn blp_mean_squared_error(
+#[cfg(test)]
+pub(crate) fn blp_mean_squared_error(
     mu: &Measure,
     y: &[Rational],
     xs: &[Vec<Rational>],
@@ -678,8 +672,7 @@ pub fn blp_mean_squared_error(
 }
 
 /// The best linear predictor of `y` from `X`: `alpha + beta · X`, with
-/// [`Blp::error`] the expectation of the residual it leaves. The
-/// mean squared error, the Schur complement, is [`blp_mean_squared_error`].
+/// [`Blp::error`] the expectation of the residual it leaves.
 pub fn best_linear_predictor(
     mu: &Measure,
     y: &[Rational],
@@ -723,7 +716,7 @@ pub fn best_linear_predictor(
         .collect();
     // The expectation of the residual, not of its square: with a normalised
     // measure that is 0, which is the orthogonality the projection is named for,
-    // unlike the mean squared error of `blp_mean_squared_error`.
+    // unlike the mean squared error.
     let error = mu.expectation(&resid);
     Ok(Blp {
         alpha,
@@ -851,7 +844,7 @@ impl Kernel {
 }
 
 /// The Kronecker (block) product of two matrices.
-pub fn kron(a: &[Vec<Rational>], b: &[Vec<Rational>]) -> Vec<Vec<Rational>> {
+pub(crate) fn kron(a: &[Vec<Rational>], b: &[Vec<Rational>]) -> Vec<Vec<Rational>> {
     let (n, m) = (a.len(), b.len());
     let (p, q) = (a.first().map(|r| r.len()).unwrap_or(0), b.first().map(|r| r.len()).unwrap_or(0));
     let mut out = vec![vec![rat_zero(); p * q]; n * m];
@@ -869,7 +862,7 @@ pub fn kron(a: &[Vec<Rational>], b: &[Vec<Rational>]) -> Vec<Vec<Rational>> {
 
 /// The laws of kernel composition, as functions you can test.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct KernelLaws {
+pub(crate) struct KernelLaws {
     /// `max |K L L₂ − K (L L₂)|`: associativity of composition.
     pub assoc_err: Rational,
     /// `max |K I − K|` and `max |I K − K|`: the identity kernel is a unit.
@@ -931,7 +924,7 @@ fn residual(
 }
 
 /// Associativity of composition: the residual of `K(L L₂) = (K L) L₂`.
-pub fn associativity(k: &Kernel, l: &Kernel, l2: &Kernel) -> Rational {
+pub(crate) fn associativity(k: &Kernel, l: &Kernel, l2: &Kernel) -> Rational {
     let (kr, lr, l2r) = (k.rows(), l.rows(), l2.rows());
     let lhs = mul_opt(lr, l2r).as_ref().and_then(|m| mul_opt(kr, m));
     let rhs = mul_opt(kr, lr).as_ref().and_then(|m| mul_opt(m, l2r));
@@ -939,7 +932,7 @@ pub fn associativity(k: &Kernel, l: &Kernel, l2: &Kernel) -> Rational {
 }
 
 /// The unit law: the residual of `K I = K = I K`.
-pub fn unit_law(k: &Kernel) -> Rational {
+pub(crate) fn unit_law(k: &Kernel) -> Rational {
     let ia = Kernel::identity(k.n_cols());
     let inn = Kernel::identity(k.n_rows());
     let left = mul_opt(k.rows(), ia.rows())
@@ -956,7 +949,7 @@ pub fn unit_law(k: &Kernel) -> Rational {
 }
 
 /// The interchange law: `(K × K₂)(L × L₂) = (K L) × (K₂ L₂)`.
-pub fn interchange(k: &Kernel, l: &Kernel, k2: &Kernel, l2: &Kernel) -> Rational {
+pub(crate) fn interchange(k: &Kernel, l: &Kernel, k2: &Kernel, l2: &Kernel) -> Rational {
     let kl = mul_opt(k.rows(), l.rows());
     let k2l2 = mul_opt(k2.rows(), l2.rows());
     let lhs = mul_opt(&kron(k.rows(), k2.rows()), &kron(l.rows(), l2.rows()));
@@ -968,7 +961,7 @@ pub fn interchange(k: &Kernel, l: &Kernel, k2: &Kernel, l2: &Kernel) -> Rational
 }
 
 /// The copy flag: 1 when every entry of `K` is 0 or 1.
-pub fn copy_flag(k: &Kernel) -> Rational {
+pub(crate) fn copy_flag(k: &Kernel) -> Rational {
     let deterministic = k
         .rows()
         .iter()
@@ -985,7 +978,7 @@ pub fn copy_flag(k: &Kernel) -> Rational {
 ///
 /// It takes four kernels because the interchange law
 /// `(K × L)(K' × L') = KK' × LL'` needs four.
-pub fn kernel_laws(k: &Kernel, l: &Kernel, k2: &Kernel, l2: &Kernel) -> KernelLaws {
+pub(crate) fn kernel_laws(k: &Kernel, l: &Kernel, k2: &Kernel, l2: &Kernel) -> KernelLaws {
     KernelLaws {
         assoc_err: associativity(k, l, l2),
         unit_err: unit_law(k),

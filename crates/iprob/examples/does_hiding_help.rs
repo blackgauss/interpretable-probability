@@ -4,7 +4,7 @@
 //! cargo run --release --example does_hiding_help
 //! ```
 
-use iprob::{rat_f64, Counts, Diagram, HiddenClass, ModelClass, Rational, Result, Space};
+use iprob::{rat_f64, unseen, Counts, Diagram, HiddenClass, ModelClass, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
@@ -19,7 +19,7 @@ fn show(variables: &[Space], counts: &[u64], classes: &[(&str, ModelClass)], gro
     }
     for &n in groups {
         let class = HiddenClass::mixture(&Space::numbered("group", n)?, variables)?;
-        let (gap, unseen) = (class.gap(&data, 10, 1)?.bits.value(), class.unseen(seen, &half, 10, 1)?);
+        let (gap, unseen) = (class.gap(&data, 10, 1)?.bits.value(), unseen(|counts| class.predict(counts, &half, 10, 1), seen)?.value());
         println!("{:<30}  {:>10}  {gap:>9.4}  {unseen:>8.4}", format!("{n} hidden groups"), class.class().parameters());
     }
     Ok(())

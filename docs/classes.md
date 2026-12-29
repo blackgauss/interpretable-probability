@@ -133,9 +133,10 @@ signs of illness, and the signs settle them. With only two of the signs, another
 of diseases, as common as 46% and 54% instead of 30% and 70%, fits every record just
 as well.
 
-**Does something hidden help to predict, or does it only fit this sample better?** `gap` and
-`unseen` work here too, and can be compared with those of classes without anything hidden. They
-count all variables of a draw, unlike the free function `unseen` on the front page.
+**Does something hidden help to predict, or does it only fit this sample better?** `gap` works
+here too. For new draws, give `predict` to the free function `unseen`, with counts whose source is
+a single point, as `Counts::drawn` makes them. Then all variables of a draw count, and the result
+can be compared with `ModelClass::unseen`.
 `cargo run --release --example does_hiding_help` asks it twice, in bits:
 
 | | 300 made-up patients, two hidden diseases | | the kidney stones | |
@@ -156,7 +157,7 @@ difference between them is small enough to depend on that.
 
 - **The distance is an upper limit.** The search may have missed a nearer model, so a
   distance above 0 does not show that the class fails. It is not split into parts either.
-- `unseen` searches again for each different draw that it leaves out. With too few starts it
+- `unseen` learns, and so searches, again for each different draw that it leaves out. With too few starts it
   can be off, so try another seed.
 - Shuffling cannot say whether a gap is more than luck here, as it needs to know who is alike.
   `check` can, but not exactly.
