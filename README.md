@@ -7,7 +7,7 @@ their working.
 
 - **`iprob`**, the library: spaces and arrows, hypothesis tests, comparison of
   experiments, intervals and tests from counts, causal diagrams, classes of models,
-  hidden variables, events, conditioning, best linear predictors, stochastic kernels, martingales,
+  hidden variables, logistic regression, events, conditioning, best linear predictors, stochastic kernels, martingales,
   stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
   reports its own error.
 - **`iprob-train`**: linear regression, ridge, naive Bayes, Markov chains and
@@ -182,8 +182,27 @@ as well.
 Learning uses decimals, unlike the rest, and the model it returns is rounded to
 fractions of about a millionth. The score is that of the rounded model.
 
-So far an arrow may be anything. Neural networks need arrows built from a few
-parameters, which are not covered yet.
+### A formula instead of a table
+
+A table has a row for every combination of inputs, a million for twenty yes/no
+questions. A `Logistic` arrow gives each input a weight and adds them up, so it needs
+21 numbers, and its inputs can also be numbers.
+
+- `Logistic::fit` finds the best weights, together with a ceiling that no other weights
+  can pass. It also says when there are no best ones, because larger is always better.
+- `working` lists what each input adds for one case.
+- `arrow` writes out the table when it is small enough, to go into a `Diagram`.
+- `interaction` tests exactly whether a table can be given by weights at all. Naive
+  Bayes turned round always can.
+
+`cargo run --example cold_launch` learns from the 23 shuttle flights before the
+Challenger accident how damage to the seals depends on the temperature, and finds the
+published weights. It ends with a light on two switches, on when exactly one is up. The
+best weights only toss a coin there, and that is proved.
+
+The weights are decimals, and the ceiling holds up to their rounding. There are no
+intervals for the weights yet. Neural networks stack such arrows, which removes that
+limit but also the ceiling. They are not covered yet.
 
 ## Using it
 

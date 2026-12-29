@@ -17,7 +17,8 @@
 //! of those arrows, and [`causal`] keeps a diagram of them that can be edited, to
 //! ask what would happen if. [`classes`] looks at all models of one shape at once.
 //! [`counts`] says how sure a sample can make you of any of this, and
-//! [`hidden`] deals with what no data show directly.
+//! [`hidden`] deals with what no data show directly. [`logistic`] has arrows given by a
+//! formula instead of a table.
 //!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
@@ -42,6 +43,7 @@ pub mod decide;
 pub mod explain;
 pub mod hidden;
 mod linear;
+pub mod logistic;
 pub mod sample;
 
 pub use arrow::{Arrow, Inverse, Space};
@@ -52,6 +54,7 @@ pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};
 pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
 pub use hidden::{HiddenClass, Learned, Meaning};
+pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use sample::{
     Estimate, Frequency, SampleStats, VectorStats, sample_estimate, sample_frequency,
     sample_mass, sample_stats, sample_vector_stats,

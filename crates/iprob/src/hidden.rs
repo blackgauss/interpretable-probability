@@ -448,12 +448,7 @@ impl HiddenClass {
     /// millionths.
     fn rounded(&self, arrows: &Tables, least: i64) -> Result<Diagram> {
         self.class.make(|at| {
-            let row = |row: &[f64]| {
-                let parts: Vec<i64> =
-                    row.iter().map(|&p| ((p * 1e6).round() as i64).max(if p > 0.0 { least } else { 0 })).collect();
-                let total = rat_int(parts.iter().sum());
-                parts.into_iter().map(|p| rat_int(p) / &total).collect()
-            };
+            let row = |row: &[f64]| millionths(row, least);
             Ok(arrows[self.class.same[at]].chunks(self.rows(at)).map(row).collect())
         })
     }
@@ -580,6 +575,15 @@ impl HiddenClass {
             ranks.sum::<usize>() >= 2 * k + 2
         })
     }
+}
+
+/// These shares in fractions of about a millionth, with none that is possible below
+/// `least` millionths.
+pub(crate) fn millionths(row: &[f64], least: i64) -> Vec<Rational> {
+    let part = |&p: &f64| ((p * 1e6).round() as i64).max(if p > 0.0 { least } else { 0 });
+    let parts: Vec<i64> = row.iter().map(part).collect();
+    let total = rat_int(parts.iter().sum());
+    parts.into_iter().map(|p| rat_int(p) / &total).collect()
 }
 
 /// The rows of the arrow to `y` in which the cause `at` is `i`, each with the row in
