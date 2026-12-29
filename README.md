@@ -299,6 +299,28 @@ network, and choosing the number of units on a few cases can go wrong as well.
 This is for small networks: at most 400 weights. With 168 cases, 2 inputs and 40 starts,
 6 units take about 2 seconds on a laptop.
 
+### What is learned first
+
+`cargo run --release --example what_is_learned_first` writes down the chances of 256 cases,
+made of patterns of one, two and three variables, each in a strong and a weak version. It
+then trains small networks on them and measures all patterns along the way. This is the
+training step at which half of a pattern is there, in the middle one of 20 random starts:
+
+| | strong | weak |
+|---|---|---|
+| one variable | 3 | 2 |
+| two | 18 | 26 |
+| three | 116 | 217 |
+
+Simple comes before strong: the weak pair is ahead of the strong pattern of three in 19 of
+20 starts, and in at least 18 of 20 in each of seven other settings, one of which makes the
+threes eight times as strong as the pairs. On the way, the networks tell apart most cases
+that are equally likely in truth, and later merge them again. (Trained on only 5,000 drawn
+cases they mostly stay apart, because luck makes them differ.) So this is not learning to
+tell more and more apart: patterns are added one after another.
+
+This is one small made-up world, and it says nothing yet about large networks.
+
 ## What would happen if
 
 A `Diagram` keeps its arrows apart instead of multiplying them out, so one of them
