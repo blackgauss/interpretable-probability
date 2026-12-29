@@ -24,6 +24,7 @@
 //! ```
 
 use crate::arrow::{Inverse, MAX_ENTRIES};
+use crate::bits::share;
 use crate::counts::Interval;
 use crate::eliminate::{eliminate, in_whole_numbers, relevant, Number, Table};
 use crate::linear::{minimise, Solution};
@@ -317,13 +318,12 @@ pub fn adjust(observed: &Arrow, treatment: &str, value: &str, outcome: &str, by:
     if picks.iter().collect::<BTreeSet<_>>().len() != picks.len() {
         return Err(Error::Malformed("the variables must be different ones".into()));
     }
-    let part = |picks: &[usize]| Arrow::wires(space, picks).map(|w| w.target().clone());
-    let (groups, treated, end) = (part(&picks[..by.len()])?, part(&picks[by.len()..=by.len()])?, part(&picks[by.len() + 1..])?);
+    let (groups, treated, end) = (space.pick(&picks[..by.len()]), space.only(picks[by.len()]), space.only(picks[by.len() + 1]));
     let value = treated.point(value)?;
     observed.measure()?; // a distribution, not an arrow from somewhere
-    let joint = observed.then(&Arrow::wires(space, &picks)?)?;
+    let joint = share(observed.at(0), space, &picks);
     let mut out = vec![rat_zero(); end.size()];
-    for (g, group) in joint.at(0).chunks(treated.size() * end.size()).enumerate() {
+    for (g, group) in joint.chunks(treated.size() * end.size()).enumerate() {
         let size: Rational = group.iter().sum();
         if size == rat_zero() {
             continue;
@@ -395,8 +395,7 @@ pub(crate) fn respond(from: &Space, seen: &Space, limits: &[Interval], effect: &
             "the data must go from at most one instrument to one treatment and one outcome".into(),
         ));
     }
-    let part = |k: usize| Arrow::wires(seen, &[k]).map(|w| w.target().clone());
-    let (treatment, outcome) = (part(0)?, part(1)?);
+    let (treatment, outcome) = (seen.only(0), seen.only(1));
     let (zs, xs, ys) = (from.size(), treatment.size(), outcome.size());
     if effect.len() != xs {
         return Err(Error::SizeMismatch { got: effect.len(), want: xs });

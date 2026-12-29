@@ -30,6 +30,7 @@
 //! All variables here are seen, and an arrow may be anything. For variables that
 //! nobody sees, hide them with [`ModelClass::hide`].
 
+use crate::bits::share;
 use crate::causal::{conditional, Diagram};
 use crate::{rat_int, rat_zero, Arrow, Counts, Error, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
@@ -308,11 +309,10 @@ impl ModelClass {
         let often = causes.iter().zip(&self.shape.variables).map(|((name, causes), v)| {
             let picks: Vec<usize> =
                 causes.iter().chain([name]).map(|n| space.factor(n)).collect::<Result<_>>()?;
-            let part = Arrow::wires(space, &picks)?;
-            if *part.target() != v.arrow.source().times(&v.space) {
+            if space.pick(&picks) != v.arrow.source().times(&v.space) {
                 return Err(Error::Malformed(format!("`{name}` or its causes have other values here")));
             }
-            Ok(data.then(&part)?.at(0).to_vec())
+            Ok(share(data.at(0), space, &picks))
         });
         self.likeliest(often.collect::<Result<_>>()?)
     }
@@ -868,5 +868,26 @@ mod tests {
         assert!(m.fit(&Arrow::uniform(&a).unwrap()).is_err());
         assert!(ModelClass::of(&m.any(&mut rng(1)).unwrap()).unwrap().equivalent(&m).unwrap());
         assert!(ModelClass::new().contains(&ModelClass::new()).unwrap() == Containment::Yes);
+    }
+
+    /// A million numbers is the limit for an arrow. Ten variables have 1,024 points, and
+    /// nothing here needs a table of all points by all points.
+    #[test]
+    fn ten_variables_are_not_too_many() {
+        let names: Vec<String> = (0..10).map(|k| format!("v{k}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let spaces: Vec<Space> = names.iter().map(|n| Space::numbered(n, 2).unwrap()).collect();
+        let all = spaces[1..].iter().fold(spaces[0].clone(), |a, b| a.times(b));
+        let counts = Counts::drawn(&all, &(0..1024).map(|i| 1 + i * 7919 % 23).collect::<Vec<u64>>()).unwrap();
+        let data = counts.frequencies().unwrap();
+        let full = (0..10).fold(ModelClass::new(), |c, k| c.with(&spaces[k], &names[..k]).unwrap());
+        assert_eq!(full.fit(&data).unwrap(), full.learn_counts(&counts, &rat_int(0)).unwrap());
+        assert!(full.gap(&data).unwrap().total().is_zero());
+        assert_eq!(full.shortfall(&data, 50, &rat_int(1)).unwrap().shape, crate::Bits::default());
+        let pairs = crate::HiddenClass::mixture(&Space::numbered("group", 2).unwrap(), &spaces).unwrap();
+        assert!(pairs.gap(&data, 1, 1).unwrap().bits.value() > 0.0);
+        let by = &names[..8];
+        assert!(crate::adjust(&data, "v8", "1", "v9", by).is_ok());
+        assert!(crate::adjusted_effect(&counts, "v8", "v9", by, &[vec![rat_int(0); 2], vec![rat_int(0); 2]], &crate::arrow::tests::r(1, 20)).is_ok());
     }
 }

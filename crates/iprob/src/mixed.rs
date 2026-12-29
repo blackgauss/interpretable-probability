@@ -332,11 +332,10 @@ impl Mixed {
     /// This is exact.
     pub fn when(&self, name: &str, label: &str) -> Result<Self> {
         let parts = self.parts()?;
-        let factor = (0..self.target.factors()).map(|k| Arrow::wires(&self.target, &[k]));
-        let factor = factor.collect::<Result<Vec<_>>>()?.into_iter().find(|w| w.target().name() == name);
+        let factor = (0..self.target.factors()).find(|&k| self.target.only(k).name() == name);
         let factor = factor.ok_or_else(|| Error::Malformed(format!("there is no `{name}`")))?;
-        let at = factor.target().point(label)?;
-        let kept: Vec<&Part> = parts.iter().filter(|p| factor.at(p.to)[at] == rat_one()).collect();
+        let at = self.target.only(factor).point(label)?;
+        let kept: Vec<&Part> = parts.iter().filter(|p| self.target.split(p.to)[factor] == at).collect();
         let total: Rational = kept.iter().map(|p| &p.chance).sum();
         if total == rat_zero() {
             return Err(Error::Malformed(format!("`{name}` is never `{label}`")));

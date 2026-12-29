@@ -30,8 +30,8 @@ let why = explain(&die, &die.indicator(&[5]), &[1, 3, 5])?; // a six, given an e
 println!("{}", why.describe(|i| format!("rolled {}", i + 1)));
 ```
 
-`cargo run --example monty_hall` is another. So far only conditional
-probabilities and means explain themselves; the models' predictions do not yet.
+`cargo run --example monty_hall` is another. Of the models,
+only logistic regression can show how it gets to a prediction, with `working`.
 
 ## One picture
 

@@ -237,13 +237,11 @@ impl Sketch {
         let (from, to) = (find(from)?, find(to)?);
         let rest = |at: usize| {
             let (name, whole) = &self.objects[at];
-            let picks = |r: std::ops::Range<usize>| {
-                Ok(Arrow::wires(whole, &r.collect::<Vec<_>>())?.target().clone())
-            };
-            if whole.factors() < keep.factors() || picks(0..keep.factors())? != *keep {
+            let picks = |r: std::ops::Range<usize>| whole.pick(&r.collect::<Vec<_>>());
+            if whole.factors() < keep.factors() || picks(0..keep.factors()) != *keep {
                 return Err(Error::Malformed(format!("`{name}` does not begin with {}", keep.name())));
             }
-            picks(keep.factors()..whole.factors())
+            Ok(picks(keep.factors()..whole.factors()))
         };
         let kind = Kind::Missing { keep: keep.size(), from: rest(from)?, to: rest(to)? };
         let mut out = self.clone();
@@ -301,7 +299,7 @@ impl Sketch {
             } else {
                 let whole = &out.objects[edge.from].1;
                 let kept: Vec<usize> = (0..whole.factors() - from.factors()).collect();
-                Arrow::identity(Arrow::wires(whole, &kept)?.target())?.beside(arrow)?
+                Arrow::identity(&whole.pick(&kept))?.beside(arrow)?
             };
             edge.kind = Kind::Known(arrow);
         }

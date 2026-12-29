@@ -72,12 +72,16 @@ case that cannot be answered is still an object, with `"ok": false`.
 | `best_linear_predictor` | `measure`, `y: [Rat]`, `X: [[Rat]]` | `vector` = `[alpha, beta…, error]` |
 | `kernel_apply` | `measure`, `K: [[Rat]]` | `vector` |
 | `kernel_compose` | `K: [[Rat]]`, `L: [[Rat]]` | `matrix` |
-| `kernel_laws` | `K`, `L` | `vector` = `[assoc_err, unit_err, interchange_err, copy_comm_err]`, each exact 0 when the law holds |
-| `filtration` | `steps: [[usize]]` (each a partition) | `vector` = `[increasing, atoms_at_step_0, atoms_at_step_1, …]`, `increasing` = 1 when every step refines the next |
-| `martingale_test` | `measure`, `M: [[Rat]]` (n × (T+1)), `steps: [[usize]]` | `value` = max residual, `note` = "martingale" or not |
+| `kernel_laws` | `K`, `L` | `vector` = `[assoc_err, unit_err, interchange_err, copy_comm_err]`, the first three exact 0 when the law holds; the last is 1 if `K` is a function, so that copying commutes with it, and 0 otherwise |
+| `filtration` | `steps: [[[usize]]]` (each a partition) | `vector` = `[increasing, atoms_at_step_0, atoms_at_step_1, …]`, `increasing` = 1 when every step refines the next |
+| `martingale_test` | `measure`, `M: [[Rat]]` (T+1 rows, one for each time, of n values), `steps: [[[usize]]]` | `value` = max residual over the outcomes that can occur, `note` = "martingale" or not |
 | `stopping_time` | `measure`, `tau: [usize]` | `vector` = law of τ over steps 0..max, `value` = E[τ] |
-| `doob` | `measure`, `M: [[Rat]]` (n × (T+1)), `steps: [[usize]]` | `matrix` = 2T+1 rows: row 0 is M_0, rows 1..T are the predictable part A_1..A_T, rows T+1..2T are the martingale part N_t = M_t - M_0 - A_t |
+| `doob` | `measure`, `M` and `steps` as for `martingale_test` | `matrix` = 2T+1 rows: row 0 is M_0, rows 1..T are the predictable part A_1..A_T, rows T+1..2T are the martingale part N_t = M_t - M_0 - A_t |
 
-Every kind also works with `engine: "sample"`; the sampling engine answers
-`expectation`, `event_mass`, `moments` (mean and covariance), `pushforward`,
-`kernel_apply` and `stopping_time` (the mean), with `stderr`.
+With `engine: "sample"`, these kinds are estimated, with `stderr`: `expectation`,
+`event_mass`, `moments` (mean and covariance), `pushforward`, `kernel_apply` and
+`stopping_time` (the mean). All others are still answered exactly, and `note` says so.
+
+An event is a set, so an outcome that is listed twice counts once. Lists that do not fit the
+measure are refused by both engines. The sampling engine also refuses a `K` whose rows do not
+add to 1, as nothing can be drawn from them; the exact one multiplies them as they are.

@@ -370,15 +370,14 @@ pub fn adjusted_effect(
     if (1..picks.len()).any(|i| picks[..i].contains(&picks[i])) {
         return Err(Error::Malformed("the variables must be different ones".into()));
     }
-    let size = |picks: &[usize]| Arrow::wires(space, picks).map(|w| w.target().size());
-    let (gs, xs, ys) = (size(&picks[..by.len()])?, size(&[picks[by.len()]])?, size(&[picks[by.len() + 1]])?);
+    let sizes: Vec<usize> = picks.iter().map(|&k| space.only(k).size()).collect();
+    let (gs, xs, ys) = (sizes[..by.len()].iter().product::<usize>(), sizes[by.len()], sizes[by.len() + 1]);
     if effect.len() != xs {
         return Err(Error::SizeMismatch { got: effect.len(), want: xs });
     }
     if let Some(row) = effect.iter().find(|row| row.len() != ys) {
         return Err(Error::SizeMismatch { got: row.len(), want: ys });
     }
-    let sizes: Vec<usize> = picks.iter().map(|&k| size(&[k])).collect::<Result<_>>()?;
     let mut table = vec![vec![0u64; ys]; gs * xs];
     for (i, &count) in counts.rows[0].iter().enumerate() {
         let at = space.split(i);

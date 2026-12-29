@@ -417,12 +417,17 @@ impl Measure {
         self.weights.len()
     }
 
-    /// The mass of an event: the sum of the weights of its outcomes.
+    /// The mass of an event: the sum of the weights of its outcomes. An event is a set, so
+    /// an outcome that is named twice counts once.
     pub fn mass_of(&self, event: &[usize]) -> Rational {
-        event
-            .iter()
-            .filter_map(|&i| self.weights.get(i).cloned())
-            .sum()
+        let mass = |event: &[usize]| event.iter().filter_map(|&i| self.weights.get(i)).sum();
+        if event.windows(2).all(|w| w[0] < w[1]) {
+            return mass(event); // as the atoms of a partition mostly are
+        }
+        let mut once = event.to_vec();
+        once.sort_unstable();
+        once.dedup();
+        mass(&once)
     }
 
     /// Every outcome a partition names must be an outcome of the space. A
@@ -1108,7 +1113,7 @@ fn condition_on(mu: &Measure, v: &[Rational], atoms: &[Vec<usize>]) -> Vec<Ratio
 /// The result of a martingale test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MartingaleReport {
-    /// The worst `|E[M_{t+1} | F_t] − M_t|` over every step and outcome.
+    /// The worst `|E[M_{t+1} | F_t] − M_t|` over every step and every outcome that can occur.
     pub max_residual: Rational,
     /// True when every residual is zero, i.e. when `M` is a martingale.
     pub is_martingale: bool,
@@ -1116,7 +1121,7 @@ pub struct MartingaleReport {
 
 /// Is `M` a martingale for `f`? `M[t]` is the value at time `t` over the
 /// outcomes; the residual is `|E[M_{t+1} | F_t] − M_t|`, worst over all steps
-/// and outcomes.
+/// and all outcomes that can occur.
 pub fn martingale_test(
     mu: &Measure,
     m: &[Vec<Rational>],
@@ -1141,7 +1146,7 @@ pub fn martingale_test(
     let mut worst = rat_zero();
     for t in 0..m.len().saturating_sub(1) {
         let cond = condition_on(mu, &m[t + 1], f.steps()[t].atoms());
-        for i in 0..n {
+        for i in (0..n).filter(|&i| mu.weights()[i] != rat_zero()) {
             let d = rat_abs(&(&cond[i] - &m[t][i]));
             if d > worst {
                 worst = d;
@@ -2625,5 +2630,25 @@ mod trait_free_tests {
         }
     }
 
+    /// What cannot happen does not decide whether a process is a martingale.
+    #[test]
+    fn a_martingale_may_do_anything_where_nothing_happens() {
+        let rats = |v: &[&str]| v.iter().map(|s| std::str::FromStr::from_str(s).unwrap()).collect::<Vec<Rational>>();
+        let mu = Measure::new(&rats(&["1", "0"])).unwrap();
+        let constant = vec![rats(&["0", "5"]), rats(&["0", "5"])];
+        let known = Filtration::new(&[vec![vec![0], vec![1]]]).unwrap();
+        assert!(martingale_test(&mu, &constant, &known).unwrap().is_martingale);
+        let moves = vec![rats(&["0", "5"]), rats(&["1", "5"])];
+        assert_eq!(martingale_test(&mu, &moves, &known).unwrap().max_residual, rat_one());
+    }
 
+    /// An event is a set, so naming an outcome twice changes nothing.
+    #[test]
+    fn an_outcome_named_twice_counts_once() {
+        let rats = |v: &[&str]| v.iter().map(|s| std::str::FromStr::from_str(s).unwrap()).collect::<Vec<Rational>>();
+        let mu = Measure::new(&rats(&["1/2", "1/3", "1/6"])).unwrap();
+        for event in [vec![0, 0], vec![2, 0, 2], vec![1, 0, 1, 99], vec![]] {
+            assert_eq!(mu.mass_of(&event), mu.expectation(&mu.indicator(&event)), "{event:?}");
+        }
+    }
 }

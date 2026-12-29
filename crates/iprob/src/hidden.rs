@@ -28,6 +28,7 @@
 //! ```
 
 use crate::arrow::MAX_ENTRIES;
+use crate::bits::share;
 use crate::eliminate::order;
 use crate::{change, rat_f64, rat_int, rat_one, rat_zero, Arrow, Bits, Counts, Diagram, Error, ModelClass, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
@@ -48,7 +49,8 @@ pub struct HiddenClass {
 pub struct Learned {
     /// The best model found, in fractions of about a millionth.
     pub model: Diagram,
-    /// The logarithm of the chance that this model gives to a case, on average.
+    /// The natural logarithm of the chance that this model gives to a case, on average. More
+    /// is better. For bits, where less is better, as elsewhere, divide by `-ln 2`.
     pub score: f64,
     /// No model of any kind has a higher score on these cases. If `score` is close to
     /// it, the search has found all there is. If not, that may be the search, or the
@@ -380,8 +382,9 @@ impl HiddenClass {
         Ok(())
     }
 
-    /// The logarithm of the chance that a model of this class gives to a case, on
-    /// average: how well it fits. On cases that it did not learn from, this tells how
+    /// The natural logarithm of the chance that a model of this class gives to a case, on
+    /// average: how well it fits. More is better. Divide it by `-ln 2` for bits, as
+    /// [`HiddenClass::unseen`] and [`crate::misfit`] use, where less is better. On cases that it did not learn from, this tells how
     /// many hidden values are worth having. It is minus infinity if a case is
     /// impossible in the model.
     pub fn score(&self, model: &Diagram, cases: &[Vec<usize>]) -> Result<f64> {
@@ -487,7 +490,7 @@ impl HiddenClass {
     pub fn gap(&self, data: &Arrow, tries: usize, seed: u64) -> Result<AtMost> {
         data.measure()?; // a distribution, not an arrow from somewhere
         let picks: Vec<usize> = self.seen().iter().map(|n| data.target().factor(n)).collect::<Result<_>>()?;
-        let data = data.then(&Arrow::wires(data.target(), &picks)?)?;
+        let data = Arrow::state(&data.target().pick(&picks), &share(data.at(0), data.target(), &picks))?;
         let space = data.target();
         for (k, v) in self.class.shape.variables.iter().zip(&self.hidden).filter(|(_, h)| !**h).map(|(v, _)| v).enumerate() {
             if space.only(k) != v.space {
@@ -505,7 +508,8 @@ impl HiddenClass {
     }
 
     /// How many bits it takes on average to tell a draw that the model has not seen, as
-    /// [`ModelClass::unseen`] does. The two can be compared if the same variables are seen
+    /// [`ModelClass::unseen`] does: **all of its variables**. For one of them, given the others,
+    /// use [`crate::unseen()`] with [`HiddenClass::predict`]. The two can be compared if the same variables are seen
     /// and `extra` is the same. So this tells whether something hidden helps to predict,
     /// or only fits this sample better.
     ///

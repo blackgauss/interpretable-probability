@@ -26,6 +26,7 @@
 //! assert!(short(&apart, 300) > short(&linked, 300));
 //! ```
 
+use crate::bits::share;
 use crate::{rat_f64, rat_int, rat_zero, Arrow, Bits, Counts, Error, ModelClass, Rational, Result, Space};
 use std::collections::BTreeMap;
 
@@ -77,8 +78,8 @@ impl ModelClass {
         for (name, causes) in self.causes() {
             let picks: Vec<usize> = causes.iter().chain([&name]).map(|n| space.factor(n)).collect::<Result<_>>()?;
             let own = space.only(*picks.last().expect("the variable itself")).size();
-            let often = truth.then(&Arrow::wires(space, &picks)?)?;
-            for row in often.at(0).chunks(own) {
+            let often = share(truth.at(0), space, &picks);
+            for row in often.chunks(own) {
                 let total: Rational = row.iter().sum();
                 if total == rat_zero() {
                     continue;
@@ -95,6 +96,9 @@ impl ModelClass {
 
     /// How many bits it takes on average to tell a draw that the model has not seen, using a
     /// model of this class that was learned from all the others. Less is better.
+    ///
+    /// This counts **all variables of the draw**. For how well one of them can be told from the
+    /// others, use [`crate::unseen()`] with [`ModelClass::predict`]. The two are not comparable.
     ///
     /// Each draw is left out in turn, exactly and without chance. On average over samples,
     /// this is what a model learned from one draw less needs for a new one: the uncertainty

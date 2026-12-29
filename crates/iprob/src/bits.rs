@@ -306,8 +306,8 @@ impl ModelClass {
     }
 }
 
-/// The distribution of some of the factors.
-fn share(all: &[Rational], space: &Space, picks: &[usize]) -> Vec<Rational> {
+/// The distribution of some of the factors, without a table from all points to theirs.
+pub(crate) fn share(all: &[Rational], space: &Space, picks: &[usize]) -> Vec<Rational> {
     let sizes: Vec<usize> = picks.iter().map(|&k| space.only(k).size()).collect();
     let mut out = vec![rat_zero(); sizes.iter().product()];
     for (i, p) in all.iter().enumerate().filter(|(_, p)| **p > rat_zero()) {

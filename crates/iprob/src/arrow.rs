@@ -101,6 +101,11 @@ impl Space {
         Space { factors: vec![self.factors[k].clone()] }
     }
 
+    /// The space of some of the factors, in the order given.
+    pub(crate) fn pick(&self, picks: &[usize]) -> Space {
+        Space { factors: picks.iter().map(|&k| self.factors[k].clone()).collect() }
+    }
+
     /// The point with this label.
     pub fn point(&self, label: &str) -> Result<usize> {
         let found = (0..self.size()).find(|&i| self.label(i) == label);
@@ -205,7 +210,7 @@ impl Arrow {
         if let Some(&bad) = picks.iter().find(|&&k| k >= source.factors()) {
             return Err(Error::IndexOutOfBounds(bad));
         }
-        let target = Space { factors: picks.iter().map(|&k| source.factors[k].clone()).collect() };
+        let target = source.pick(picks);
         fits(source, &target)?;
         Self::function(source, &target, |x| {
             let at = source.split(x);

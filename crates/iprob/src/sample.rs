@@ -465,18 +465,13 @@ where
 /// each drawn index, and return the running mean and sum of squares.
 ///
 /// `f` must be `Sync`; it is called once per draw on whichever thread owns the
-/// chunk. The secondary uniform of a draw is passed as the second argument when
-/// you use [`sample_draws`].
+/// chunk.
 pub fn sample_stats<F>(mu: &Measure, n: u64, seed: u64, f: F) -> SampleStats
 where
     F: Fn(usize) -> f64 + Sync + Send,
 {
-    // Its own loop rather than `sample_draws` with the uniform ignored: the
-    // sampled case kinds never look at the second uniform, and dropping it
-    // removes a `u64 → f64` conversion and a multiplication from every one of
-    // the 10^8 draws. The draws themselves are the same ones `sample_draws`
-    // would make, because the integer threshold test is equivalent to the float
-    // one (see `thresholds`).
+    // The integer threshold test draws the same atoms as the float one would (see
+    // `thresholds`), without turning each of the draws into a float.
     let chunks = chunks_for(n);
     let cdf = mu.cdf();
     if cdf.is_empty() {
@@ -498,46 +493,6 @@ where
                 let u = rng.next_u64() >> 11;
                 let i = pick_bucketed(&thr, &tab, u);
                 acc.add(f(i) * scale);
-            }
-            acc.into_stats()
-        })
-        .collect();
-    let mut total = SampleStats::new();
-    for p in &parts {
-        total.combine(p);
-    }
-    total
-}
-
-/// As [`sample_stats`], but the closure also sees a fresh uniform draw in
-/// `[0, 1)` — for kernels and other two-stage draws.
-pub fn sample_draws<F>(mu: &Measure, n: u64, seed: u64, f: F) -> SampleStats
-where
-    F: Fn(usize, f64) -> f64 + Sync + Send,
-{
-    let chunks = chunks_for(n);
-    let cdf = mu.cdf();
-    if cdf.is_empty() {
-        return SampleStats::new();
-    }
-    // The exact engine reports `Σ μᵢ fᵢ`, which is the total mass times the mean
-    // under the normalised measure; scale every draw by it, so that the estimate
-    // and its standard error both estimate the exact engine's quantity.
-    let scale = mu.total_mass();
-    let thr = thresholds(&cdf);
-    let tab = bucket_table(&thr);
-    let parts: Vec<SampleStats> = (0..chunks)
-        .into_par_iter()
-        .map(move |c| {
-            let (lo, hi) = chunk_bounds(n, chunks, c);
-            let mut rng = ChaCha8Rng::seed_from_u64(chunk_seed(seed, c));
-            let mut acc = RawAccum::new();
-            for _ in lo..hi {
-                // The same uniform `unit` would produce, drawn once and used for
-                // both the atom and the closure's second stage.
-                let bits = rng.next_u64() >> 11;
-                let i = pick_bucketed(&thr, &tab, bits);
-                acc.add(f(i, bits as f64 * INV_2_POW_53) * scale);
             }
             acc.into_stats()
         })
@@ -707,6 +662,9 @@ pub fn sample_vector_stats(
     let k = xs.len();
     let chunks = chunks_for(n);
     let cdf = mu.cdf();
+    if cdf.is_empty() {
+        return VectorStats::new(k);
+    }
     let scale = mu.total_mass();
     let values: Vec<Vec<f64>> = xs
         .iter()

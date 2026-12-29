@@ -264,8 +264,28 @@ fn atoms_of(input: &Value, key: &str) -> Result<AtomSpace> {
 
 fn kernel_of(input: &Value, key: &str) -> Result<Kernel> {
     let rows: Vec<Vec<Rational>> = field(input, key, rat_matrix)?;
+    if rows.iter().any(|row| row.len() != rows[0].len()) {
+        return Err(Error::Malformed(format!("the rows of `{key}` differ in length")));
+    }
     // A kernel whose rows do not sum to 1 is still a matrix; keep it as given.
-    Kernel::new(&rows).or_else(|_| Ok(Kernel::from_rows_unchecked(rows)))
+    Ok(Kernel::from_rows_unchecked(rows))
+}
+
+/// One value for each outcome of the measure.
+fn one_each<T>(mu: &Measure, values: &[T]) -> Result<()> {
+    if values.len() != mu.n() {
+        return Err(Error::SizeMismatch { got: values.len(), want: mu.n() });
+    }
+    Ok(())
+}
+
+/// An event whose outcomes are all in the space.
+fn event_of(input: &Value, mu: &Measure) -> Result<Vec<usize>> {
+    let event: Vec<usize> = field(input, "event", usize_array)?;
+    match event.iter().find(|&&i| i >= mu.n()) {
+        Some(&i) => Err(Error::IndexOutOfBounds(i)),
+        None => Ok(event),
+    }
 }
 
 // -------------------------------------------------------------- the dispatch
@@ -409,7 +429,7 @@ fn answer_sample(input: &Value, kind: &str, out: &mut Out) -> Result<()> {
                     out.estimated(est.value, est.stderr);
                 }
                 "event_mass" => {
-                    let event: Vec<usize> = field(input, "event", usize_array)?;
+                    let event = event_of(input, &mu)?;
                     let ind: Vec<Rational> = mu.indicator(&event);
                     let values: Vec<f64> = ind.iter().map(crate::rat_f64).collect();
                     let est = sample_estimate_f64(&mu, &values, n, seed);
@@ -417,6 +437,9 @@ fn answer_sample(input: &Value, kind: &str, out: &mut Out) -> Result<()> {
                 }
                 "moments" => {
                     let xs: Vec<Vec<Rational>> = field(input, "X", rat_matrix)?;
+                    for (a, x) in xs.iter().enumerate() {
+                        one_each(&mu, x).map_err(|e| e.with_variable(a))?;
+                    }
                     let stats = sample_vector_stats(&mu, &xs, n, seed);
                     out.value = Some(fmt_f64(
                         stats.means.first().copied().unwrap_or(0.0),
@@ -436,6 +459,7 @@ fn answer_sample(input: &Value, kind: &str, out: &mut Out) -> Result<()> {
                 }
                 "pushforward" => {
                     let f: Vec<usize> = field(input, "f", usize_array)?;
+                    one_each(&mu, &f)?;
                     let freq: Frequency = sample_frequency(&mu, n, seed, |i| f[i]);
                     // the same shape as the exact answer: max(f) + 1 entries
                     let len = f.iter().map(|&k| k + 1).max().unwrap_or(0);
@@ -445,6 +469,10 @@ fn answer_sample(input: &Value, kind: &str, out: &mut Out) -> Result<()> {
                 }
                 "kernel_apply" => {
                     let k = kernel_of(input, "K")?;
+                    if k.n_rows() != mu.n() {
+                        return Err(Error::SizeMismatch { got: mu.n(), want: k.n_rows() });
+                    }
+                    Kernel::new(k.rows())?; // only chances can be drawn from
                     let freq = kernel_frequency(&mu, &k, n, seed);
                     // the same shape as the exact answer: one entry per column
                     let len = k.n_cols();
@@ -559,12 +587,7 @@ fn join_indices(atom: &[usize]) -> String {
 /// The mass of an event.
 fn answer_event_mass(input: &Value, out: &mut Out) -> Result<()> {
     let mu = measure_of(input)?;
-    let event: Vec<usize> = field(input, "event", usize_array)?;
-    for &i in &event {
-        if i >= mu.n() {
-            return Err(Error::IndexOutOfBounds(i));
-        }
-    }
+    let event = event_of(input, &mu)?;
     out.rational(mu.mass_of(&event));
     Ok(())
 }
@@ -587,6 +610,7 @@ fn answer_expectation(input: &Value, out: &mut Out) -> Result<()> {
 fn answer_pushforward(input: &Value, out: &mut Out) -> Result<()> {
     let mu = measure_of(input)?;
     let f: Vec<usize> = field(input, "f", usize_array)?;
+    one_each(&mu, &f)?;
     out.rationals(&pushforward(&mu, &f));
     Ok(())
 }
@@ -666,18 +690,15 @@ fn answer_kernel_compose(input: &Value, out: &mut Out) -> Result<()> {
     Ok(())
 }
 
-/// The four laws of composition, each exact 0 when the law holds.
+/// Three laws of composition, each exact 0 when it holds, and whether `K` is a function.
 fn answer_kernel_laws(input: &Value, out: &mut Out) -> Result<()> {
     let k = kernel_of(input, "K")?;
     let l = kernel_of(input, "L")?;
-    let k2 = match input.get("K2").and_then(rat_matrix) {
-        Some(rows) => Kernel::new(&rows).unwrap_or_else(|_| Kernel::from_rows_unchecked(rows)),
-        None => Kernel::identity(l.n_rows()),
+    let other = |key: &str, size: usize| match input.get(key).and_then(rat_matrix) {
+        Some(_) => kernel_of(input, key),
+        None => Ok(Kernel::identity(size)),
     };
-    let l2 = match input.get("L2").and_then(rat_matrix) {
-        Some(rows) => Kernel::new(&rows).unwrap_or_else(|_| Kernel::from_rows_unchecked(rows)),
-        None => Kernel::identity(k.n_cols()),
-    };
+    let (k2, l2) = (other("K2", l.n_rows())?, other("L2", k.n_cols())?);
     let laws: KernelLaws = kernel_laws(&k, &l, &k2, &l2);
     out.rationals(&[
         laws.assoc_err,
@@ -1209,5 +1230,93 @@ mod sample_kind_tests {
                 );
             }
         }
+    }
+
+    fn both(kind: &str, payload: Value) -> [Value; 2] {
+        ["exact", "sample"].map(|engine| {
+            let mut case = serde_json::json!({"id": "x", "kind": kind, "engine": engine, "samples": 100_000, "seed": 1});
+            payload.as_object().unwrap().iter().for_each(|(k, v)| case[k] = v.clone());
+            answer_case(&case)
+        })
+    }
+
+    /// Input of the wrong size is an error in both engines, not a crash or a wrong answer.
+    #[test]
+    fn sizes_that_do_not_fit_are_refused_by_both_engines() {
+        let half = serde_json::json!(["1/2", "1/2"]);
+        for (kind, payload) in [
+            ("pushforward", serde_json::json!({"measure": half, "f": [0]})),
+            ("pushforward", serde_json::json!({"measure": half, "f": [0, 1, 1]})),
+            ("moments", serde_json::json!({"measure": half, "X": [["1"]]})),
+            ("moments", serde_json::json!({"measure": half, "X": [["1", "2"], ["1", "2", "3"]]})),
+            ("kernel_apply", serde_json::json!({"measure": half, "K": [["1", "0"], ["1"]]})),
+            ("kernel_apply", serde_json::json!({"measure": half, "K": [["1", "0"]]})),
+            ("event_mass", serde_json::json!({"measure": half, "event": [99]})),
+            ("kernel_compose", serde_json::json!({"K": [["1", "0"], ["1"]], "L": [["1"], ["1"]]})),
+            ("kernel_laws", serde_json::json!({"K": [["1", "0"], ["0", "1"]], "L": [["1"], ["1"]], "K2": [["1", "0"], ["1"]]})),
+        ] {
+            let [exact, sampled] = both(kind, payload.clone());
+            assert_eq!(exact["ok"], false, "{kind} {payload}: {exact}");
+            assert_eq!(sampled["ok"], false, "{kind} {payload}: {sampled}");
+            assert_eq!(exact["note"], sampled["note"], "{kind} {payload}");
+        }
+    }
+
+    /// The two engines answer the same question.
+    #[test]
+    fn an_outcome_named_twice_counts_once_in_both_engines() {
+        let [exact, sampled] = both("event_mass", serde_json::json!({"measure": ["1/2", "1/2"], "event": [0, 0]}));
+        assert_eq!(exact["value"], "1/2");
+        assert!((sampled["value"].as_str().unwrap().parse::<f64>().unwrap() - 0.5).abs() < 0.01);
+    }
+
+    /// Chances that do not add to 1 cannot be drawn from. The exact engine still multiplies.
+    #[test]
+    fn a_kernel_that_is_none_is_not_sampled() {
+        let [exact, sampled] = both("kernel_apply", serde_json::json!({"measure": ["1"], "K": [["1/2", "0"]]}));
+        assert_eq!(exact["vector"], serde_json::json!(["1/2", "0"]));
+        assert_eq!(sampled["ok"], false, "{sampled}");
+    }
+
+    /// A list of lists of up to 3 things, `deep` levels of them.
+    fn some(g: &mut rand_chacha::ChaCha8Rng, deep: usize, thing: &dyn Fn(usize) -> Value) -> Value {
+        use rand::Rng;
+        if deep == 0 {
+            return thing(g.random_range(0..4));
+        }
+        (0..g.random_range(0..4)).map(|_| some(g, deep - 1, thing)).collect()
+    }
+
+    /// Whatever numbers and sizes a case has, there is an answer or a reason.
+    #[test]
+    fn no_case_brings_the_program_down() {
+        use rand::{Rng, SeedableRng};
+        let g = &mut rand_chacha::ChaCha8Rng::seed_from_u64(7);
+        let kinds = [
+            "atoms", "event_mass", "expectation", "pushforward", "classification", "moments", "cond_expectation", "projection_matrix",
+            "best_linear_predictor", "kernel_apply", "kernel_compose", "kernel_laws", "filtration", "martingale_test", "stopping_time", "doob",
+        ];
+        let share = |k: usize| Value::from(["0", "1", "1/2", "-1"][k]);
+        let mut answered = 0;
+        for round in 0..40_000 {
+            let kind = kinds[round % kinds.len()];
+            let engine = if g.random_bool(0.5) { "exact" } else { "sample" };
+            let mut case = serde_json::json!({"id": "x", "kind": kind, "engine": engine, "samples": 5, "seed": 1});
+            for (key, deep) in [("measure", 1), ("y", 1), ("X", 2), ("K", 2), ("L", 2), ("K2", 2), ("L2", 2), ("M", 2)] {
+                case[key] = some(g, deep, &share);
+            }
+            for (key, deep) in [("event", 1), ("tau", 1), ("partition", 2), ("g", 2), ("steps", 3)] {
+                case[key] = some(g, deep, &|k| Value::from(k));
+            }
+            case["f"] = if ["pushforward", "classification"].contains(&kind) { some(g, 1, &|k| Value::from(k)) } else { some(g, 1, &share) };
+            // Few random lists are partitions, so help with half of them.
+            if g.random_bool(0.5) {
+                (case["g"], case["steps"]) = (serde_json::json!([[0], [1]]), serde_json::json!([[[0, 1]], [[0], [1]]]));
+            }
+            let answer = std::panic::catch_unwind(|| answer_case(&case));
+            assert!(answer.is_ok(), "{case}");
+            answered += (answer.unwrap()["ok"] == true) as usize;
+        }
+        assert!(answered > 5_000, "{answered}");
     }
 }

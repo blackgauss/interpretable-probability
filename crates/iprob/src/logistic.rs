@@ -51,7 +51,8 @@ pub struct Logistic {
 pub struct LogisticFit {
     /// The arrow with the best weights found.
     pub model: Logistic,
-    /// The logarithm of the chance that it gives to what happened, on average.
+    /// The natural logarithm of the chance that it gives to what happened, on average. More is
+    /// better. For bits, where less is better, use [`crate::misfit`] and [`crate::unseen()`].
     pub score: f64,
     /// The score, less the price of large weights. This is what is made as large as
     /// possible.
@@ -202,9 +203,7 @@ impl Logistic {
     /// [`Logistic::fit`] from counts. Each factor of their source is a choice.
     pub fn fit_counts(counts: &Counts, price: f64) -> Result<LogisticFit> {
         let from = counts.source();
-        let inputs: Vec<Input> = (0..from.factors())
-            .map(|k| Ok(Input::Choice(Arrow::wires(from, &[k])?.target().clone())))
-            .collect::<Result<_>>()?;
+        let inputs: Vec<Input> = (0..from.factors()).map(|k| Input::Choice(from.only(k))).collect();
         let rows = counts.rows().iter().enumerate().filter(|(_, row)| row.iter().any(|&c| c > 0));
         let rows = rows.map(|(i, row)| {
             let case: Vec<f64> = from.split(i).into_iter().map(|x| x as f64).collect();
@@ -432,9 +431,7 @@ pub fn interaction(table: &Arrow) -> Result<Option<usize>> {
     if rows.iter().flatten().any(|p| *p == rat_zero()) {
         return Err(Error::Malformed("a chance of 0 has no odds".into()));
     }
-    let sizes: Vec<usize> = (0..from.factors())
-        .map(|k| Ok(Arrow::wires(from, &[k])?.target().size()))
-        .collect::<Result<_>>()?;
+    let sizes: Vec<usize> = (0..from.factors()).map(|k| from.only(k).size()).collect();
     let base = from.size() - 1; // the last value of every input
     let odds = |i: usize, y: usize| &rows[i][y] / rows[i].last().expect("not empty");
     Ok((0..from.size()).find(|&i| {
@@ -641,5 +638,14 @@ mod tests {
         let wide = Logistic::new(&y, &many, &[vec![0.0; 21]]).unwrap();
         assert!(wide.arrow().is_err());
         assert_eq!(wide.chances(&[1.0; 20]).unwrap(), [0.5, 0.5]);
+    }
+
+    /// An input with many values is no reason to refuse a small table.
+    #[test]
+    fn a_thousand_values_are_not_too_many() {
+        let from = Space::numbered("day", 1001).unwrap().times(&Space::numbered("x", 2).unwrap());
+        let to = Space::numbered("y", 2).unwrap();
+        let even = Arrow::new(&from, &to, &vec![vec![Rational::new(1.into(), 2.into()); 2]; 2002]).unwrap();
+        assert_eq!(interaction(&even).unwrap(), None);
     }
 }

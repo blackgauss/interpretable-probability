@@ -134,7 +134,8 @@ of diseases, as common as 46% and 54% instead of 30% and 70%, fits every record 
 as well.
 
 **Does something hidden help to predict, or does it only fit this sample better?** `gap` and
-`unseen` work here too, and can be compared with those of classes without anything hidden.
+`unseen` work here too, and can be compared with those of classes without anything hidden. They
+count all variables of a draw, unlike the free function `unseen` on the front page.
 `cargo run --release --example does_hiding_help` asks it twice, in bits:
 
 | | 300 made-up patients, two hidden diseases | | the kidney stones | |
@@ -148,6 +149,10 @@ as well.
 
 For the made-up patients, two groups predict best, although other models are nearer to the
 sample. For the kidney stones, hidden groups do no better than the size, which was seen.
+
+Here, half a draw is added to every count (`extra`), also in the hidden groups. On the front page
+nothing is added, and there two groups come out ahead of the model with all links. The
+difference between them is small enough to depend on that.
 
 - **The distance is an upper limit.** The search may have missed a nearer model, so a
   distance above 0 does not show that the class fails. It is not split into parts either.
@@ -178,8 +183,8 @@ published weights. It ends with a light on two switches, on when exactly one is 
 best weights only toss a coin there, and that is proved.
 
 The weights are decimals, and the ceiling holds up to their rounding. There are no
-intervals for the weights yet. Neural networks stack such arrows, which removes that
-limit but also the ceiling. They are not covered yet.
+intervals for the weights yet. [Neural networks](numbers.md) can do more than such an arrow, but
+have no such ceiling.
 
 ## What depends on what
 

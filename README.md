@@ -2,7 +2,7 @@
 
 Probability, statistics and machine learning are usually taught and programmed as separate
 things. Here they are one: **a model is a function that turns counts into an arrow**, and every
-model can be asked the same five questions.
+such model can be asked the same five questions.
 
 - What can it say?
 - Which version of it is nearest to the data?
@@ -70,7 +70,7 @@ As a model is only a function, very different ones can be put side by side.
 | logistic regression on both | 0.00104 | 32% | **0.68920** |
 | 2 hidden groups | 0.00356 | 8% | 0.68976 |
 
-The model without the size fails by more than luck. Logistic regression predicts best: it lets both
+No counts are added to those that were seen. The model without the size fails by more than luck. Logistic regression predicts best: it lets both
 matter, but has less to learn than the full table. The differences between the best ones are small,
 and could be luck.
 
@@ -92,6 +92,9 @@ treatment and the result, and the treatment does nothing: treatment <- stones ->
 | How far off is it, and where? | `gap`, `cases` | 0.0036 bits, 84% of that for small stones |
 | Is that more than luck? | `test` | it need not be: luck gives as much in 19 of 100 shuffles |
 | How well will it predict? | `unseen`, `shortfall` | about as well as the model with all links |
+
+`gap` and `unseen` of a `ModelClass` count all variables, and the functions `misfit` and `unseen`
+above only the result. So their numbers are not comparable.
 
 A model without the size is 0.2392 bits off, and luck does not explain that. So the size matters a
 lot, and 700 patients are too few to be sure that A is better.
@@ -136,6 +139,7 @@ The formats are in [docs/iprob-json.md](docs/iprob-json.md) and
 - **Not for large data with many columns.** Tables are mostly stored whole, and an arrow may hold at most
   a million numbers.
 - **Not for any distribution.** Values come from finite lists, or are numbers with normal noise.
+  The five questions are for finite lists. Models of numbers have tools of their own.
 - **Not a judge of what you do not measure.** Every promise about luck needs independent draws,
   and every answer about causes needs the right diagram.
 

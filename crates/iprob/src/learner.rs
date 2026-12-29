@@ -81,8 +81,8 @@ pub fn misfit(learn: impl Fn(&Counts) -> Result<Arrow>, counts: &Counts) -> Resu
     Ok(Bits::sum(cells.iter().map(term).collect::<Result<Vec<_>>>()?))
 }
 
-/// How many bits it takes on average to tell the target of a draw that the model has not
-/// seen. Each draw is left out in turn, and the model learns from all the others. Less is
+/// How many bits it takes on average to tell the target of a draw, given its source, that the
+/// model has not seen. ([`ModelClass::unseen`] counts all variables, so do not compare the two.) Each draw is left out in turn, and the model learns from all the others. Less is
 /// better, and any models can be compared on the same counts.
 ///
 /// Draws that are alike are done together, so the model learns once for each cell with draws
@@ -225,10 +225,10 @@ fn drawn(g: &mut ChaCha8Rng, n: u64, chances: &[f64]) -> Vec<u64> {
     let (mut out, mut left, mut rest) = (vec![0; chances.len()], n, chances.iter().sum::<f64>());
     for y in order {
         // of those that are left, jump from one hit to the next
-        let miss = (1.0 - chances[y] / rest).ln();
+        let miss = (-chances[y] / rest).ln_1p(); // also right if the chance is tiny
         let mut at = 0u64;
         while chances[y] > 0.0 {
-            at = at.saturating_add((g.random::<f64>().ln() / miss) as u64 + 1);
+            at = at.saturating_add(((g.random::<f64>().ln() / miss) as u64).saturating_add(1));
             if at > left {
                 break;
             }
@@ -426,5 +426,26 @@ mod tests {
         let class = ModelClass::new().with(&two("a"), &[]).unwrap();
         let split = Counts::new(&two("z"), &two("a"), &[vec![1, 2], vec![2, 1]]).unwrap();
         assert!(class.predict(&split, &r(1, 2)).is_err()); // it knows nothing about z
+    }
+
+    /// Something nearly impossible hardly ever comes, however small its chance is.
+    #[test]
+    fn nearly_impossible_things_are_not_drawn() {
+        let g = &mut rng(3);
+        for tiny in [1e-9, 1e-16, 1e-17, 1e-21, 1e-300, f64::MIN_POSITIVE, 5e-324] {
+            assert_eq!(drawn(g, 1000, &[0.5, 0.5, tiny])[2], 0, "{tiny}");
+        }
+        let counts = Counts::new(&two("s"), &Space::numbered("t", 3).unwrap(), &[vec![6, 4, 0], vec![4, 6, 0]]).unwrap();
+        let luck = |zeros: usize| {
+            let tiny: Rational = format!("1/1{}", "0".repeat(zeros)).parse().unwrap();
+            let same = |c: &Counts| {
+                let sum = |y: usize| Rational::from_integer(c.rows().iter().map(|r| r[y]).sum::<u64>().into()) + &tiny;
+                let all: Rational = (0..3).map(sum).sum();
+                Arrow::new(c.source(), c.target(), &vec![(0..3).map(|y| sum(y) / &all).collect::<Vec<_>>(); 2])
+            };
+            check(same, &counts, 199, 1).unwrap().luck
+        };
+        assert_eq!(luck(12), luck(20));
+        assert!(luck(20) > r(3, 10));
     }
 }
