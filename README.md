@@ -444,6 +444,42 @@ results and 0.022 pooled, and pooling is closer for 15 of the 18.
 This is for yes and no results. Groups of numbers with normal noise pool by composing
 `Gauss` arrows, but there the strength has to be given.
 
+### Which models are left
+
+Most tools choose one model and fit its numbers. `Candidates` searches the other way round: a
+*shape* says only which causes act together, and it is possible if any numbers at all make
+it fit what was seen. The result is the list of the simplest possible shapes, and what they
+all have in common.
+
+`cargo run --release --example which_models` has three causes of a click. In truth, device
+and hour act together, and place adds to them:
+
+| visits of each kind | the simplest possible | in all possible |
+|---|---|---|
+| 50 | device, hour; or hour, place | hour |
+| 500 | device with hour; or device, hour, place | device, hour |
+| 1,500 | device with hour | device with hour |
+| 5,000 | place, device with hour | place, device with hour |
+
+All shapes are held against the same limits, so trying many does no harm: the true one is
+ruled out at most as often as you allow. Whether a shape is possible is decided exactly.
+`Candidates::near` does the same for a known table and a change that you accept.
+
+`table` gives a model of a shape, with its numbers. For counts, every draw weighs the same, so
+a combination with few draws has little say. It keeps to the limits.
+
+- **Possible is not true.** With little data, too simple a shape is possible as well, as in
+  the first three rows.
+- **A narrow range is no sign of being right.** With 500 visits, one of the two shapes puts
+  the click rate between 29.0% and 29.3%, and it is 31.9%. That shape is nearly ruled out, so
+  few numbers are left for it. The range that needs no shape is 26.2% to 37.1%.
+- **Count each person once.** The limits need independent draws. If a few people make up most
+  of the visits, causes that do nothing can look needed. The first visit of each person will do.
+- **The simplest model need not predict best.** It leaves out effects that the data cannot
+  show yet, and small ones can still help.
+- It tries every shape, so it takes at most 5 causes. There are 7,580 shapes for 5, and
+  nearly 8 million for 6.
+
 ## Classes of models
 
 A `ModelClass` is a shape: which variables there are, and what each is made from.

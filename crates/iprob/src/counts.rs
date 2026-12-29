@@ -251,6 +251,15 @@ fn limits(row: &[u64], tail: &Rational) -> Vec<Interval> {
     row.iter().map(|&hits| between(hits, draws, tail)).collect()
 }
 
+/// Limits for all chances in the table, which leave out some of the true ones at most `miss`
+/// of the time. A row without draws has none to miss.
+pub(crate) fn table_limits(counts: &Counts, miss: &Rational) -> Result<Vec<Interval>> {
+    allowed(miss)?;
+    let drawn = counts.rows.iter().filter(|row| row.iter().any(|&n| n > 0)).count();
+    let tail = miss / rat_int((drawn * ways(counts.target.size())).max(2) as i64);
+    Ok(counts.rows.iter().flat_map(|row| limits(row, &tail)).collect())
+}
+
 /// Whether the rows differ by more than luck: Fisher's exact test, for a table of
 /// any shape. The answer is the chance of a table at most as likely as this one, if
 /// the row made no difference. A small one speaks against that.
