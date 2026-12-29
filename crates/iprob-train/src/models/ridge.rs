@@ -1,9 +1,9 @@
-use std::ops::{Add, Div, Mul, Neg, Rem, Sub};
-
+use num_bigint::BigInt;
 use serde_json::{json, Value};
 
+use crate::exact::{common_denominator, scaled, solve};
 use crate::{
-    rat_usize, rational_value, rationals_value, Data, Error, FitInput, MetricKind, ModelFit,
+    rational_value, rationals_value, Data, Error, FitInput, MetricKind, ModelFit,
     Params, Predict, Rational, Result,
 };
 
@@ -51,7 +51,7 @@ pub struct Fitted {
 ///
 /// with `a' = L_y * a`, `w_j = L_y * b_j / L_j` and `p_j = L_j^2`, are
 /// then an *integer* system (the `lambda` diagonal is cleared by
-/// multiplying each slope row by `lambda`'s denominator). It is solved
+/// multiplying each row by `lambda`'s denominator). It is solved
 /// by fraction-free Bareiss elimination, which keeps every intermediate
 /// value an integer and divides exactly, instead of reducing a
 /// `BigRational` with a gcd on every operation. The matrix is a Gram
@@ -109,40 +109,26 @@ impl Model for Ridge {
 
         let n = x.len();
         // Integer scales: the lcm of each column's denominators (and of
-        // `y`'s). `numer() * (scale / denom())` is exact integer scaling,
-        // because the scale is a multiple of every denominator in the
-        // column. The underlying integer type is never named; it is the
-        // one `Rational` (a `BigRational`) is built on, inferred here.
-        let mut col_scales: Vec<_> = Vec::with_capacity(columns);
-        for j in 0..columns {
-            let mut scale = x[0][j].denom().clone();
-            for row in x.iter().skip(1) {
-                scale = lcm_int(scale, row[j].denom().clone());
-            }
-            col_scales.push(scale);
-        }
-        let mut y_scale = y[0].denom().clone();
-        for target in y.iter().skip(1) {
-            y_scale = lcm_int(y_scale, target.denom().clone());
-        }
-        let zero_big = col_scales[0].clone() - col_scales[0].clone();
-        let one_big = crate::rat_one().numer().clone();
-        let n_big = rat_usize(n).numer().clone();
+        // `y`'s).
+        let col_scales: Vec<BigInt> =
+            (0..columns).map(|j| common_denominator(x.iter().map(|row| &row[j]))).collect();
+        let y_scale = common_denominator(y);
+        let zero_big = BigInt::ZERO;
+        let one_big = BigInt::from(1);
+        let n_big = BigInt::from(n);
 
         let scaled_x: Vec<Vec<_>> = x
             .iter()
             .map(|row| {
                 row.iter()
                     .enumerate()
-                    .map(|(j, value)| {
-                        value.numer().clone() * (col_scales[j].clone() / value.denom().clone())
-                    })
+                    .map(|(j, value)| scaled(value, &col_scales[j]))
                     .collect()
             })
             .collect();
         let scaled_y: Vec<_> = y
             .iter()
-            .map(|target| target.numer().clone() * (y_scale.clone() / target.denom().clone()))
+            .map(|target| scaled(target, &y_scale))
             .collect();
 
         // Integer raw sums, upper triangle only for `sum_xx` (symmetric).
@@ -179,32 +165,19 @@ impl Model for Ridge {
             None
         } else {
             let (validation_x, validation_y) = validation.unwrap();
-            let mut validation_x_scale = validation_x[0][0].denom().clone();
-            for row in validation_x {
-                for value in row {
-                    validation_x_scale = lcm_int(validation_x_scale, value.denom().clone());
-                }
-            }
-            let mut validation_y_scale = validation_y[0].denom().clone();
-            for target in validation_y.iter().skip(1) {
-                validation_y_scale = lcm_int(validation_y_scale, target.denom().clone());
-            }
+            let validation_x_scale = common_denominator(validation_x.iter().flatten());
+            let validation_y_scale = common_denominator(validation_y);
             let scaled_validation_x: Vec<Vec<_>> = validation_x
                 .iter()
                 .map(|row| {
                     row.iter()
-                        .map(|value| {
-                            value.numer().clone()
-                                * (validation_x_scale.clone() / value.denom().clone())
-                        })
+                        .map(|value| scaled(value, &validation_x_scale))
                         .collect()
                 })
                 .collect();
             let scaled_validation_y: Vec<_> = validation_y
                 .iter()
-                .map(|target| {
-                    target.numer().clone() * (validation_y_scale.clone() / target.denom().clone())
-                })
+                .map(|target| scaled(target, &validation_y_scale))
                 .collect();
             Some((
                 scaled_validation_x,
@@ -223,9 +196,10 @@ impl Model for Ridge {
             let m = columns + 1;
             let mut matrix: Vec<Vec<_>> = Vec::with_capacity(m);
             let mut row0 = Vec::with_capacity(m + 1);
-            row0.push(n_big.clone());
-            row0.extend(sum_x.iter().cloned());
-            row0.push(sum_y.clone());
+            // Every equation gets the denominator, so that the matrix stays symmetric.
+            row0.push(&n_big * &d_lam);
+            row0.extend(sum_x.iter().map(|sum| sum * &d_lam));
+            row0.push(&sum_y * &d_lam);
             matrix.push(row0);
             for j in 0..columns {
                 let mut row = Vec::with_capacity(m + 1);
@@ -243,19 +217,9 @@ impl Model for Ridge {
                 row.push(sum_xy[j].clone() * d_lam.clone());
                 matrix.push(row);
             }
-            let eliminated = bareiss_eliminate(matrix, one_big.clone()).ok_or_else(|| {
+            let sol = solve(matrix).ok_or_else(|| {
                 Error::singular(format!("no unique ridge solution for lambda {lambda}"))
             })?;
-            // Back substitution on the integer upper triangle, converting
-            // each entry to a rational with denominator 1 as needed.
-            let mut sol = vec![crate::rat_zero(); m];
-            for i in (0..m).rev() {
-                let mut value = Rational::new_raw(eliminated[i][m].clone(), one_big.clone());
-                for j in i + 1..m {
-                    value -= Rational::new_raw(eliminated[i][j].clone(), one_big.clone()) * &sol[j];
-                }
-                sol[i] = value / Rational::new_raw(eliminated[i][i].clone(), one_big.clone());
-            }
             let intercept = sol[0].clone() / Rational::new_raw(y_scale.clone(), one_big.clone());
             let coefficients: Vec<Rational> = (0..columns)
                 .map(|j| {
@@ -272,19 +236,12 @@ impl Model for Ridge {
                     validation_x_scale,
                     validation_y_scale,
                 ) = validation_scaling.as_ref().unwrap();
-                let mut parameter_denominator = intercept.denom().clone();
-                for coefficient in &coefficients {
-                    parameter_denominator =
-                        lcm_int(parameter_denominator, coefficient.denom().clone());
-                }
-                let intercept_numerator = intercept.numer().clone()
-                    * (parameter_denominator.clone() / intercept.denom().clone());
+                let parameter_denominator =
+                    common_denominator(std::iter::once(&intercept).chain(&coefficients));
+                let intercept_numerator = scaled(&intercept, &parameter_denominator);
                 let coefficient_numerators: Vec<_> = coefficients
                     .iter()
-                    .map(|coefficient| {
-                        coefficient.numer().clone()
-                            * (parameter_denominator.clone() / coefficient.denom().clone())
-                    })
+                    .map(|coefficient| scaled(coefficient, &parameter_denominator))
                     .collect();
                 let prediction_denominator = parameter_denominator * validation_x_scale.clone();
                 let residual_denominator =
@@ -302,7 +259,7 @@ impl Model for Ridge {
                 }
                 let denominator = residual_denominator.clone()
                     * residual_denominator
-                    * rat_usize(scaled_validation_y.len()).numer().clone();
+                    * BigInt::from(scaled_validation_y.len());
                 Some(Rational::new(squared_residuals, denominator))
             };
             candidates.push(Candidate {
@@ -407,86 +364,6 @@ impl Model for Ridge {
             evaluation,
         })
     }
-}
-
-/// Greatest common divisor of two integers, by Euclid's algorithm.
-/// Generic over the integer type so it can be used on `Rational`'s
-/// numerator/denominator values without naming that type.
-fn gcd_int<T>(mut a: T, mut b: T) -> T
-where
-    T: Clone + PartialEq + PartialOrd + Rem<Output = T> + Sub<Output = T> + Neg<Output = T>,
-{
-    let zero = a.clone() - a.clone();
-    while b != zero {
-        let r = a.clone() % b.clone();
-        a = b;
-        b = r;
-    }
-    if a < zero {
-        -a
-    } else {
-        a
-    }
-}
-
-/// Least common multiple of two integers (0 if either is 0).
-fn lcm_int<T>(a: T, b: T) -> T
-where
-    T: Clone
-        + PartialEq
-        + PartialOrd
-        + Rem<Output = T>
-        + Sub<Output = T>
-        + Neg<Output = T>
-        + Div<Output = T>
-        + Mul<Output = T>,
-{
-    let zero = a.clone() - a.clone();
-    if a == zero || b == zero {
-        return zero;
-    }
-    a.clone() / gcd_int(a.clone(), b.clone()) * b
-}
-
-/// Fraction-free (Bareiss) elimination of an integer augmented matrix:
-/// `m` rows of length `m + 1`, the last entry the right-hand side.
-/// Returns the upper-triangular system, or `None` when a pivot column
-/// has no nonzero entry at or below the diagonal (singular).
-///
-/// Every update is `(a[i][j] * pivot - a[i][k] * a[k][j]) / prev_pivot`,
-/// which is exact by Sylvester's determinant identity: after `k` steps
-/// each entry is a `(k+1)`-order minor of the original matrix, divisible
-/// by the previous pivot. Row swaps only permute those minors (up to
-/// sign), so exactness survives a pivot search. Entries stay integers
-/// throughout, so no gcd is needed; the divisions above are the only
-/// normalisation. Rows with `a[i][k] == 0` are still updated, because
-/// the formula scales them by `pivot / prev_pivot` and the next step's
-/// exact division depends on that scaling.
-fn bareiss_eliminate<T>(mut a: Vec<Vec<T>>, one: T) -> Option<Vec<Vec<T>>>
-where
-    T: Clone + PartialEq + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T>,
-{
-    let m = a.len();
-    if m == 0 || a.iter().any(|row| row.len() != m + 1) {
-        return None;
-    }
-    let zero = one.clone() - one.clone();
-    let mut prev = one;
-    for k in 0..m {
-        let pivot_row = (k..m).find(|&row| a[row][k] != zero)?;
-        a.swap(k, pivot_row);
-        let pivot = a[k][k].clone();
-        for i in k + 1..m {
-            let aik = a[i][k].clone();
-            for j in k + 1..=m {
-                a[i][j] = (a[i][j].clone() * pivot.clone() - aik.clone() * a[k][j].clone())
-                    / prev.clone();
-            }
-            a[i][k] = zero.clone();
-        }
-        prev = pivot;
-    }
-    Some(a)
 }
 
 #[cfg(test)]

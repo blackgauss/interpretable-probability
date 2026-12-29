@@ -76,6 +76,8 @@ name = "iprob-train"
 version = "0.1.0"
 dependencies = [
  "iprob",
+ "num-bigint",
+ "num-integer",
  "rand",
  "rand_chacha",
  "serde_json",

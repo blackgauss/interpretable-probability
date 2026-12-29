@@ -1,6 +1,5 @@
-use std::str::FromStr;
-
 use iprob::{conditional_expectation, AtomSpace, Measure, Rational};
+use num_integer::Integer;
 use serde_json::{json, Value};
 
 use crate::{
@@ -57,25 +56,6 @@ fn checked_rows(data: &Data) -> Result<(&[Vec<Rational>], &[Rational])> {
     Ok((x, y))
 }
 
-/// Build a rational from an integer numerator and denominator (denominator
-/// nonzero). Used only for leaf means and thresholds in the integer path,
-/// where the ratio is known to be a valid rational string.
-fn rational_from_ratio(numer: i128, denom: i128) -> Rational {
-    Rational::from_str(&format!("{numer}/{denom}"))
-        .expect("integer numerator and nonzero denominator form a rational")
-}
-
-fn gcd_i128(mut a: i128, mut b: i128) -> i128 {
-    a = a.abs();
-    b = b.abs();
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a
-}
-
 /// Scale every `x` and `y` value by one common denominator, if that can be
 /// done in `i128` without endangering the gain comparisons in [`grow_int`].
 ///
@@ -97,8 +77,8 @@ fn scaled_data(x: &[Vec<Rational>], y: &[Rational]) -> Option<(Vec<Vec<i128>>, V
     let mut parts: Vec<Vec<(i128, i128)>> = Vec::with_capacity(x.len());
     let mut y_parts: Vec<(i128, i128)> = Vec::with_capacity(y.len());
     let part = |value: &Rational| -> Option<(i128, i128)> {
-        let numer: i128 = value.numer().to_string().parse().ok()?;
-        let denom: i128 = value.denom().to_string().parse().ok()?;
+        let numer: i128 = value.numer().try_into().ok()?;
+        let denom: i128 = value.denom().try_into().ok()?;
         if denom <= 0 || numer == i128::MIN {
             return None;
         }
@@ -119,13 +99,13 @@ fn scaled_data(x: &[Vec<Rational>], y: &[Rational]) -> Option<(Vec<Vec<i128>>, V
     for row in &parts {
         for &(_, denom) in row {
             scale = scale
-                .checked_div(gcd_i128(scale, denom))?
+                .checked_div(scale.gcd(&denom))?
                 .checked_mul(denom)?;
         }
     }
     for &(_, denom) in &y_parts {
         scale = scale
-            .checked_div(gcd_i128(scale, denom))?
+            .checked_div(scale.gcd(&denom))?
             .checked_mul(denom)?;
     }
     // Leaf denominators are `scale * n` and threshold denominators `2 * scale`.
@@ -203,7 +183,7 @@ fn grow_int(
     let leaf = || Node::Leaf {
         rows: rows.clone(),
         // Mean: (total_sum / scale) / n.
-        value: rational_from_ratio(total_sum, scale * n as i128),
+        value: Rational::new(total_sum.into(), (scale * n as i128).into()),
     };
     if depth >= max_depth || n < 2 * min_leaf {
         return leaf();
@@ -263,7 +243,7 @@ fn grow_int(
             }
             Node::Split {
                 feature: best.feature,
-                threshold: rational_from_ratio(best.cut + best.next, 2 * scale),
+                threshold: Rational::new((best.cut + best.next).into(), (2 * scale).into()),
                 left: Box::new(grow_int(xs, ys, left, max_depth, min_leaf, depth + 1, scale)),
                 right: Box::new(grow_int(xs, ys, right, max_depth, min_leaf, depth + 1, scale)),
             }

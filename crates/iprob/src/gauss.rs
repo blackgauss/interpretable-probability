@@ -22,6 +22,7 @@
 //! ```
 
 use crate::explain::table;
+use crate::linear::solve;
 use crate::{rat_int, rat_one, rat_zero, Error, Rational, Result};
 
 type Matrix = Vec<Vec<Rational>>;
@@ -103,35 +104,6 @@ fn unit(n: usize) -> Matrix {
 
 fn part(a: &[Vec<Rational>], rows: &[usize], columns: &[usize]) -> Matrix {
     rows.iter().map(|&i| columns.iter().map(|&j| a[i][j].clone()).collect()).collect()
-}
-
-/// Some `x` with `a x = b`, if there is one, and how many of the rows of `a` are
-/// independent. Unknowns that are not settled are 0.
-pub(crate) fn solve(a: &[Vec<Rational>], b: &[Vec<Rational>], wide: usize) -> Option<(Matrix, usize)> {
-    let n = a.first().map_or(0, Vec::len);
-    let mut rows: Matrix = a.iter().zip(b).map(|(a, b)| [a.as_slice(), b].concat()).collect();
-    let mut leads = vec![];
-    for c in 0..n {
-        let top = leads.len();
-        let Some(p) = (top..rows.len()).find(|&i| rows[i][c] != rat_zero()) else { continue };
-        rows.swap(top, p);
-        let lead = rows[top][c].clone();
-        rows[top].iter_mut().for_each(|x| *x /= &lead);
-        let line = rows[top].clone();
-        for row in rows.iter_mut().enumerate().filter(|(i, _)| *i != top).map(|(_, r)| r) {
-            let by = row[c].clone();
-            if by != rat_zero() {
-                row.iter_mut().zip(&line).for_each(|(x, l)| *x -= &by * l);
-            }
-        }
-        leads.push(c);
-    }
-    if rows[leads.len()..].iter().any(|r| r[n..].iter().any(|x| *x != rat_zero())) {
-        return None;
-    }
-    let mut x = vec![vec![rat_zero(); wide]; n];
-    leads.iter().zip(&rows).for_each(|(&c, row)| x[c] = row[n..].to_vec());
-    Some((x, leads.len()))
 }
 
 /// How far a symmetric matrix `m` stretches `v`: `v' m v`.

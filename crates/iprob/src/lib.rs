@@ -677,39 +677,6 @@ pub fn blp_mean_squared_error(
     Ok(mu.expectation(&squared))
 }
 
-/// Solve `A x = b` in exact arithmetic by Gaussian elimination with an exact
-/// pivot search. `None` when `A` is singular.
-fn solve_exact(a: &[Vec<Rational>], b: &[Rational]) -> Option<Vec<Rational>> {
-    let n = a.len();
-    let mut m: Vec<Vec<Rational>> = a
-        .iter()
-        .zip(b.iter())
-        .map(|(row, rhs)| {
-            let mut row = row.clone();
-            row.push(rhs.clone());
-            row
-        })
-        .collect();
-    for c in 0..n {
-        let p = (c..n).find(|&r| m[r][c] != rat_zero())?;
-        m.swap(c, p);
-        let pv = m[c][c].clone();
-        for x in m[c].iter_mut() {
-            *x /= &pv;
-        }
-        for r in 0..n {
-            if r != c && m[r][c] != rat_zero() {
-                let f = m[r][c].clone();
-                for j in 0..=n {
-                    let delta = &f * &m[c][j];
-                    m[r][j] -= delta;
-                }
-            }
-        }
-    }
-    Some(m.iter().map(|row| row[n].clone()).collect())
-}
-
 /// The best linear predictor of `y` from `X`: `alpha + beta · X`, with
 /// [`Blp::error`] the expectation of the residual it leaves. The
 /// mean squared error, the Schur complement, is [`blp_mean_squared_error`].
@@ -724,7 +691,7 @@ pub fn best_linear_predictor(
     }
     let (means, cov) = moments(mu, xs)?;
     let my = mu.expectation(y);
-    let sxy: Vec<Rational> = means
+    let sxy: Vec<Vec<Rational>> = means
         .iter()
         .enumerate()
         .map(|(a, _)| {
@@ -734,8 +701,10 @@ pub fn best_linear_predictor(
                 .map(|(k, w)| w * &(&xs[a][k] - &means[a]) * &(&y[k] - &my))
                 .sum()
         })
+        .map(|both| vec![both])
         .collect();
-    let beta = solve_exact(&cov, &sxy).ok_or(Error::Singular)?;
+    let (beta, _) = linear::solve(&cov, &sxy, 1).filter(|(_, rank)| *rank == xs.len()).ok_or(Error::Singular)?;
+    let beta = beta.concat();
     let alpha = my - beta
         .iter()
         .zip(means.iter())

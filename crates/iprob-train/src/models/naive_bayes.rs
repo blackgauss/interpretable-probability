@@ -1,9 +1,11 @@
 use iprob::{Kernel, Rational};
+use num_bigint::BigInt;
+use num_integer::Integer;
 use serde_json::json;
 
 use super::Model;
 use crate::{
-    rat_one, rat_usize, rat_zero, rationals_value, Data, Error, FitInput, MetricKind, ModelFit,
+    rat_usize, rat_zero, rationals_value, Data, Error, FitInput, MetricKind, ModelFit,
     Params, Predict, Prediction, Result,
 };
 
@@ -34,47 +36,18 @@ fn best_class(weights: &[Rational]) -> Option<usize> {
     best
 }
 
-/// Greatest common divisor of two `u64`s, by Euclid's algorithm.
-fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a
-}
-
 /// The format string for the reduced fraction `num / den` (`den > 0`).
 fn reduced_string(num: u64, den: u64) -> String {
     if num == 0 {
         return "0".to_string();
     }
-    let g = gcd_u64(num, den);
+    let g = num.gcd(&den);
     let (num, den) = (num / g, den / g);
     if den == 1 {
         num.to_string()
     } else {
         format!("{num}/{den}")
     }
-}
-
-/// Rational integers `0, 1, ..., 9, 10`, used to build other integers from
-/// their decimal digits without naming `BigInt` (which this crate does not
-/// depend on directly; it is reached only through `Rational::numer`).
-fn digit_rationals() -> Vec<Rational> {
-    (0..=10).map(|d| crate::rat_int(d)).collect()
-}
-
-/// The exact rational integer `value`, built digit by digit from
-/// `digit_rationals`. Only used for small, `u64`-sized values in `fit` and
-/// in the rare exact fallbacks, never in the float fast path.
-fn rational_from_u64(value: u64, digits: &[Rational]) -> Rational {
-    let ten = digits[10].numer().clone();
-    let mut result = digits[0].numer().clone();
-    for byte in value.to_string().bytes() {
-        result = result * ten.clone() + digits[(byte - b'0') as usize].numer().clone();
-    }
-    Rational::from_integer(result)
 }
 
 /// The fast representation.
@@ -179,20 +152,11 @@ impl FastTables {
 
         // `denom_product` is the only big-integer work in `fit` for the fast
         // path, and it is done once per class rather than once per row.
-        let digits = digit_rationals();
         let mut denom_product = Vec::with_capacity(classes);
         for class in 0..classes {
-            let mut product = rational_from_u64(n, &digits);
-            for column in 0..levels.len() {
-                let factor = rational_from_u64(denom[column * classes + class], &digits);
-                // Both factors are integers, so multiplying their numerators
-                // is the whole product; keep the denominator 1.
-                product = Rational::new_raw(
-                    product.numer().clone() * factor.numer().clone(),
-                    rat_one().numer().clone(),
-                );
-            }
-            denom_product.push(product);
+            let columns = (0..levels.len()).map(|column| denom[column * classes + class]);
+            let product = columns.fold(BigInt::from(n), |product, factor| product * factor);
+            denom_product.push(Rational::from_integer(product));
         }
 
         let active = class_counts.iter().map(|&count| count > 0).collect();
@@ -246,28 +210,19 @@ impl FastTables {
     /// rational table for every entry.
     fn exact_numerators(&self, levels: &[usize], class_counts: &[usize], row: &[usize]) -> Vec<Rational> {
         let classes = class_counts.len();
-        let digits = digit_rationals();
-        let one = rat_one().numer().clone();
-        let mut numerators: Vec<Rational> = class_counts
-            .iter()
-            .map(|&count| rational_from_u64(count as u64, &digits))
-            .collect();
+        let mut numerators: Vec<BigInt> = class_counts.iter().map(|&count| count.into()).collect();
         for (column, &value) in row.iter().enumerate() {
             let base = self.column_offset[column];
             let level = levels[column];
             for class in 0..classes {
-                if numerators[class] == rat_zero() {
+                if numerators[class] == BigInt::ZERO {
                     // A zero prior stays zero whatever the features are.
                     continue;
                 }
-                let factor = rational_from_u64(self.numer[base + class * level + value], &digits);
-                numerators[class] = Rational::new_raw(
-                    numerators[class].numer().clone() * factor.numer().clone(),
-                    one.clone(),
-                );
+                numerators[class] *= self.numer[base + class * level + value];
             }
         }
-        numerators
+        numerators.into_iter().map(Rational::from_integer).collect()
     }
 
     /// Exact best class for a row, from the numerator and denominator

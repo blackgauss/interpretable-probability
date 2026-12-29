@@ -1,3 +1,5 @@
+use num_bigint::BigInt;
+use num_integer::Integer;
 use serde_json::json;
 
 use crate::{
@@ -6,27 +8,6 @@ use crate::{
 };
 
 use super::Model;
-
-/// Greatest common divisor of two big integers, by Euclid's algorithm.
-///
-/// The type is deliberately left to inference: `iprob-train` depends on
-/// `iprob`, not directly on the big-integer crate, so the integer type
-/// behind `crate::Rational` can be used but not named. A macro expands
-/// into the calling function, where the type is inferred from the
-/// arguments. All values passed here are nonnegative.
-macro_rules! bigint_gcd {
-    ($a:expr, $b:expr) => {{
-        let mut x = $a;
-        let mut y = $b;
-        let zero = crate::rat_zero().numer().clone();
-        while y != zero {
-            let remainder = x.clone() % y.clone();
-            x = y;
-            y = remainder;
-        }
-        x
-    }};
-}
 
 /// Markov chain fitted by counting, with `alpha` smoothing.
 ///
@@ -54,11 +35,10 @@ pub struct Fitted {
     initial: Vec<crate::Rational>,
     /// The reduced transition rows, for the fitted output and the metric.
     transition: Vec<Vec<crate::Rational>>,
-    /// Integer-valued `C[i][j] = A[i][j] * (L / B[i])`, stored as rationals
-    /// with denominator 1 so the underlying integer type need not be named.
-    scaled: Vec<Vec<crate::Rational>>,
+    /// `C[i][j] = A[i][j] * (L / B[i])`.
+    scaled: Vec<Vec<BigInt>>,
     /// The integer `L`, least common multiple of all row denominators `B[i]`.
-    lcm: crate::Rational,
+    lcm: BigInt,
 }
 
 impl Fitted {
@@ -78,18 +58,10 @@ impl Fitted {
         if state >= self.states {
             return Err(Error::malformed("prediction state is outside the state range"));
         }
-        // Work on the underlying integers directly. `numer()` of an
-        // integer-valued rational is that integer; the type is inferred.
-        let scaled: Vec<Vec<_>> = self
-            .scaled
-            .iter()
-            .map(|row| row.iter().map(|value| value.numer().clone()).collect())
-            .collect();
-        let zero = crate::rat_zero().numer().clone();
+        let zero = BigInt::ZERO;
         let mut current: Vec<_> = vec![zero.clone(); self.states];
-        current[state] = crate::rat_one().numer().clone();
-        let mut denominator = crate::rat_one().numer().clone();
-        let step_denominator = self.lcm.numer().clone();
+        current[state] = BigInt::from(1);
+        let mut denominator = BigInt::from(1);
         let mut done = 0usize;
         let mut out = Vec::with_capacity(steps.len());
         for &wanted in steps {
@@ -99,7 +71,7 @@ impl Fitted {
                     if *weight == zero {
                         continue;
                     }
-                    for (to, factor) in scaled[from].iter().enumerate() {
+                    for (to, factor) in self.scaled[from].iter().enumerate() {
                         if *factor == zero {
                             continue;
                         }
@@ -110,7 +82,7 @@ impl Fitted {
                     }
                 }
                 current = next;
-                denominator = denominator * step_denominator.clone();
+                denominator *= &self.lcm;
                 done += 1;
             }
             out.push(
@@ -182,22 +154,22 @@ impl Model for MarkovChain {
         // denominator, so they stay small for ordinary requests.
         let alpha_num = alpha.numer().clone();
         let alpha_den = alpha.denom().clone();
-        let states_big = rat_usize(states).numer().clone();
+        let states_big = BigInt::from(states);
         let mut numerators: Vec<Vec<_>> = Vec::with_capacity(states);
         let mut denominators: Vec<_> = Vec::with_capacity(states);
         for row in &counts {
             let row_total: usize = row.iter().sum();
             if row_total == 0 {
                 // Uniform row (see the struct comment), for any alpha.
-                numerators.push(vec![crate::rat_one().numer().clone(); states]);
+                numerators.push(vec![BigInt::from(1); states]);
                 denominators.push(states_big.clone());
                 continue;
             }
-            let row_total_big = rat_usize(row_total).numer().clone();
+            let row_total_big = BigInt::from(row_total);
             let mut row_num: Vec<_> = row
                 .iter()
                 .map(|&count| {
-                    rat_usize(count).numer().clone() * alpha_den.clone() + alpha_num.clone()
+                    count * &alpha_den + &alpha_num
                 })
                 .collect();
             let mut row_den = row_total_big * alpha_den.clone() + alpha_num.clone() * states_big.clone();
@@ -206,10 +178,10 @@ impl Model for MarkovChain {
             // the common denominator L computed below.
             let mut common = row_num[0].clone();
             for value in &row_num[1..] {
-                common = bigint_gcd!(common, value.clone());
+                common = common.gcd(value);
             }
-            common = bigint_gcd!(common, row_den.clone());
-            if common != crate::rat_one().numer().clone() {
+            common = common.gcd(&row_den);
+            if common != BigInt::from(1) {
                 row_num = row_num
                     .into_iter()
                     .map(|value| value / common.clone())
@@ -231,17 +203,15 @@ impl Model for MarkovChain {
         // L = lcm of all row denominators, computed one row at a time.
         let mut lcm = denominators[0].clone();
         for denominator in &denominators[1..] {
-            lcm = lcm.clone() / bigint_gcd!(lcm.clone(), denominator.clone()) * denominator.clone();
+            lcm = lcm.lcm(denominator);
         }
-        let scaled: Vec<Vec<crate::Rational>> = numerators
+        let scaled: Vec<Vec<BigInt>> = numerators
             .iter()
             .zip(&denominators)
             .map(|(row, denominator)| {
                 let factor = lcm.clone() / denominator.clone();
                 row.iter()
-                    .map(|numerator| {
-                        crate::Rational::from_integer(numerator.clone() * factor.clone())
-                    })
+                    .map(|numerator| numerator * &factor)
                     .collect()
             })
             .collect();
@@ -250,7 +220,7 @@ impl Model for MarkovChain {
             initial,
             transition,
             scaled,
-            lcm: crate::Rational::from_integer(lcm),
+            lcm,
         })
     }
 

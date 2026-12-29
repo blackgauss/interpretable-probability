@@ -1,9 +1,9 @@
-use std::str::FromStr;
-
+use iprob::Blp;
+use num_bigint::BigInt;
+use num_integer::Integer;
 use serde_json::json;
 
-use iprob::Blp;
-
+use crate::exact::{common_denominator, scaled, solve};
 use crate::{
     rat_usize, rational_value, rationals_value, Data, Error, FitInput, MetricKind, ModelFit,
     Params, Predict, Rational, Result,
@@ -72,7 +72,13 @@ impl Model for LinearRegression {
                 }
             }
         }
-        let beta = solve_exact(&scatter, &scatter_y)
+        // Multiplying an equation by a number changes no solution, so all can be whole.
+        let equation = |(mut row, value): (Vec<Rational>, Rational)| {
+            row.push(value);
+            let common = common_denominator(&row);
+            row.iter().map(|entry| scaled(entry, &common)).collect()
+        };
+        let beta = solve(scatter.into_iter().zip(scatter_y).map(equation).collect())
             .ok_or_else(|| Error::singular("no unique least-squares solution"))?;
         let alpha = (sum_y
             - beta
@@ -122,14 +128,7 @@ impl Model for LinearRegression {
             let mut common = fitted.beta[0].denom().clone();
             let mut usable = true;
             for coefficient in &fitted.beta[1..] {
-                let mut left = common.clone();
-                let mut right = coefficient.denom().clone();
-                while right != Default::default() {
-                    let remainder = left % right.clone();
-                    left = right;
-                    right = remainder;
-                }
-                common = (common.clone() / left) * coefficient.denom();
+                common = common.lcm(coefficient.denom());
                 if common.bits() > 8192 {
                     usable = false;
                     break;
@@ -140,7 +139,7 @@ impl Model for LinearRegression {
                     .beta
                     .iter()
                     .map(|coefficient| {
-                        coefficient.numer().clone() * (&common / coefficient.denom())
+                        scaled(coefficient, &common)
                     })
                     .collect();
                 Some((common, scaled_beta))
@@ -158,21 +157,14 @@ impl Model for LinearRegression {
             }
             let mut row_common = row[0].denom().clone();
             for value in &row[1..] {
-                let mut left = row_common.clone();
-                let mut right = value.denom().clone();
-                while right != Default::default() {
-                    let remainder = left % right.clone();
-                    left = right;
-                    right = remainder;
-                }
-                row_common = (row_common.clone() / left) * value.denom();
+                row_common = row_common.lcm(value.denom());
                 if row_common.bits() > 512 {
                     return None;
                 }
             }
-            let mut dot = common.clone() - common.clone();
-            for (scaled, value) in scaled_beta.iter().zip(row) {
-                dot += scaled * value.numer() * (&row_common / value.denom());
+            let mut dot = BigInt::ZERO;
+            for (coefficient, value) in scaled_beta.iter().zip(row) {
+                dot += coefficient * scaled(value, &row_common);
             }
             Some(
                 fitted.alpha.clone()
@@ -199,19 +191,6 @@ impl Model for LinearRegression {
     }
 }
 
-fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        let remainder = a % b;
-        a = b;
-        b = remainder;
-    }
-    a
-}
-
-fn rat_i128(value: i128) -> Rational {
-    Rational::from_str(&value.to_string()).expect("an i128 is an exact rational")
-}
-
 /// Fit from integer scatter sums when every value, once put over one common
 /// denominator, fits comfortably in `i128`.
 ///
@@ -234,7 +213,7 @@ fn fit_integer(x: &[Vec<Rational>], y: &[Rational]) -> Option<Result<Blp>> {
             None => denom,
             Some(previous) => {
                 previous
-                    .checked_div(gcd_u128(previous, denom))?
+                    .checked_div(previous.gcd(&denom))?
                     .checked_mul(denom)?
             }
         });
@@ -252,7 +231,7 @@ fn fit_integer(x: &[Vec<Rational>], y: &[Rational]) -> Option<Result<Blp>> {
     let mut scaled_row = Vec::with_capacity(columns);
     // A value `numer / denom` over the common denominator is
     // `numer * (common / denom)`; the division is exact by construction.
-    let scaled = |value: &Rational| -> Option<i128> {
+    let small = |value: &Rational| -> Option<i128> {
         Some(
             i128::try_from(value.numer())
                 .ok()?
@@ -262,9 +241,9 @@ fn fit_integer(x: &[Vec<Rational>], y: &[Rational]) -> Option<Result<Blp>> {
     for (row, target) in x.iter().zip(y) {
         scaled_row.clear();
         for value in row {
-            scaled_row.push(scaled(value)?);
+            scaled_row.push(small(value)?);
         }
-        let b = scaled(target)?;
+        let b = small(target)?;
         sum_y = sum_y.checked_add(b)?;
         for j in 0..columns {
             let a = scaled_row[j];
@@ -280,150 +259,38 @@ fn fit_integer(x: &[Vec<Rational>], y: &[Rational]) -> Option<Result<Blp>> {
         }
     }
     let mut matrix = Vec::with_capacity(columns);
-    let mut rhs = Vec::with_capacity(columns);
     for j in 0..columns {
-        let mut matrix_row = Vec::with_capacity(columns);
+        let mut matrix_row = Vec::with_capacity(columns + 1);
         for k in 0..columns {
             let entry = n
                 .checked_mul(scatter[j][k])?
                 .checked_sub(sums_x[j].checked_mul(sums_x[k])?)?;
-            matrix_row.push(rat_i128(entry));
+            matrix_row.push(BigInt::from(entry));
         }
-        matrix.push(matrix_row);
-        rhs.push(rat_i128(
+        matrix_row.push(BigInt::from(
             n.checked_mul(scatter_y[j])?
                 .checked_sub(sums_x[j].checked_mul(sum_y)?)?,
         ));
+        matrix.push(matrix_row);
     }
-    let Some(beta) = solve_exact(&matrix, &rhs) else {
+    let Some(beta) = solve(matrix) else {
         return Some(Err(Error::singular("no unique least-squares solution")));
     };
     // mean(y) - beta . mean(x), written with the scaled integer sums:
     // (sum_y - beta . sums_x) / (n * D).
-    let alpha = (rat_i128(sum_y)
+    let whole = |x: i128| Rational::from_integer(x.into());
+    let alpha = (whole(sum_y)
         - beta
             .iter()
             .zip(sums_x.iter())
-            .map(|(coefficient, sum)| coefficient * rat_i128(*sum))
+            .map(|(coefficient, sum)| coefficient * whole(*sum))
             .sum::<Rational>())
-        / (rat_usize(x.len()) * rat_i128(common));
+        / (rat_usize(x.len()) * whole(common));
     Some(Ok(Blp {
         alpha,
         beta,
         error: crate::rat_zero(),
     }))
-}
-
-/// Solve an exact square system with fraction-free Bareiss elimination.
-fn solve_exact(matrix: &[Vec<Rational>], rhs: &[Rational]) -> Option<Vec<Rational>> {
-    let n = matrix.len();
-    if n == 0 || rhs.len() != n || matrix.iter().any(|row| row.len() != n) {
-        return None;
-    }
-
-    // Scaling each equation by the lcm of its denominators leaves its solution
-    // unchanged and lets the elimination use integer arithmetic.  The integer
-    // type is inferred from the numerator and denominator accessors, avoiding
-    // another crate dependency.
-    let one = matrix[0][0].denom().clone() / matrix[0][0].denom().clone();
-    // Integer inputs need no denominator clearing at all.
-    let all_integers = matrix
-        .iter()
-        .flat_map(|row| row.iter())
-        .chain(rhs.iter())
-        .all(|entry| *entry.denom() == one);
-    let mut rows: Vec<Vec<_>> = if all_integers {
-        matrix
-            .iter()
-            .zip(rhs.iter())
-            .map(|(row, value)| {
-                row.iter()
-                    .chain(std::iter::once(value))
-                    .map(|entry| entry.numer().clone())
-                    .collect()
-            })
-            .collect()
-    } else {
-        matrix
-            .iter()
-            .zip(rhs.iter())
-            .map(|(row, value)| {
-                let mut common = row[0].denom().clone();
-                for entry in row.iter().chain(std::iter::once(value)) {
-                    let mut left = common.clone();
-                    let mut right = entry.denom().clone();
-                    while right != Default::default() {
-                        let remainder = left % right.clone();
-                        left = right;
-                        right = remainder;
-                    }
-                    common = (common.clone() / left) * entry.denom();
-                }
-                row.iter()
-                    .chain(std::iter::once(value))
-                    .map(|entry| entry.numer().clone() * (&common / entry.denom()))
-                    .collect()
-            })
-            .collect()
-    };
-    let zero = one.clone() - one.clone();
-    // The scatter matrix is symmetric, and Bareiss updates preserve that
-    // symmetry when the pivot is on the diagonal.  Computing only the upper
-    // triangle then halves the elimination work.  A row swap (or a
-    // non-symmetric input) switches the rest of the elimination back to the
-    // general update, which is correct for any matrix.
-    let mut symmetric = (0..n).all(|j| (j + 1..n).all(|k| rows[j][k] == rows[k][j]));
-    let mut previous = one;
-    for column in 0..n.saturating_sub(1) {
-        if symmetric && rows[column][column] != zero {
-            let pivot_value = rows[column][column].clone();
-            for row in column + 1..n {
-                let factor = rows[row][column].clone();
-                for entry in row..n {
-                    rows[row][entry] =
-                        (&rows[row][entry] * &pivot_value - &factor * &rows[column][entry])
-                            / &previous;
-                    if entry != row {
-                        rows[entry][row] = rows[row][entry].clone();
-                    }
-                }
-                rows[row][n] =
-                    (&rows[row][n] * &pivot_value - &factor * &rows[column][n]) / &previous;
-                rows[row][column] = zero.clone();
-            }
-            previous = pivot_value;
-            continue;
-        }
-        let pivot = (column..n).find(|&row| rows[row][column] != zero)?;
-        if pivot != column {
-            rows.swap(column, pivot);
-            symmetric = false;
-        }
-        let pivot_value = rows[column][column].clone();
-        for row in column + 1..n {
-            for entry in column + 1..=n {
-                rows[row][entry] =
-                    (&rows[row][entry] * &pivot_value - &rows[row][column] * &rows[column][entry])
-                        / &previous;
-            }
-            rows[row][column] = zero.clone();
-        }
-        previous = pivot_value;
-    }
-
-    // Only the triangular back substitution still needs rational arithmetic.
-    let mut solution = vec![crate::rat_zero(); n];
-    for column in (0..n).rev() {
-        if rows[column][column] == zero {
-            return None;
-        }
-        let mut value = Rational::from_integer(rows[column][n].clone());
-        for other in column + 1..n {
-            value -= Rational::from_integer(rows[column][other].clone()) * &solution[other];
-        }
-        solution[column] = value / Rational::from_integer(rows[column][column].clone());
-    }
-    Some(solution)
 }
 
 #[cfg(test)]
@@ -474,29 +341,6 @@ mod tests {
         assert_eq!(fitted.alpha, expected.alpha);
         assert_eq!(fitted.beta, expected.beta);
         assert_eq!(fitted.error, expected.error);
-    }
-
-    #[test]
-    fn elimination_handles_pivots_and_singular_systems() {
-        let matrix = vec![vec![rat("0"), rat("2")], vec![rat("1"), rat("3")]];
-        let rhs = vec![rat("4"), rat("5")];
-        assert_eq!(solve_exact(&matrix, &rhs), Some(vec![rat("-1"), rat("2")]));
-
-        let singular = vec![vec![rat("1"), rat("2")], vec![rat("2"), rat("4")]];
-        assert_eq!(solve_exact(&singular, &rhs), None);
-
-        // A symmetric system exercises the upper-triangle-only update.
-        let symmetric = vec![vec![rat("2"), rat("1"), rat("0")], vec![rat("1"), rat("3"), rat("1")], vec![rat("0"), rat("1"), rat("2")]];
-        assert_eq!(
-            solve_exact(&symmetric, &vec![rat("3"), rat("5"), rat("3")]),
-            Some(vec![rat("1"), rat("1"), rat("1")])
-        );
-        // A symmetric matrix whose first pivot is zero needs a row swap.
-        let swapped = vec![vec![rat("0"), rat("1")], vec![rat("1"), rat("2")]];
-        assert_eq!(
-            solve_exact(&swapped, &vec![rat("1"), rat("3")]),
-            Some(vec![rat("1"), rat("1")])
-        );
     }
 
     #[test]

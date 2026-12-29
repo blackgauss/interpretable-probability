@@ -27,28 +27,14 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use serde_json::{Map, Value};
 
-pub use iprob::Rational;
+pub use iprob::{rat_int, rat_one, rat_zero, Rational};
 
+mod exact;
 pub mod models;
-
-/// Zero as an exact rational.
-pub fn rat_zero() -> Rational {
-    iprob::rat_zero()
-}
-
-/// One as an exact rational.
-pub fn rat_one() -> Rational {
-    iprob::rat_one()
-}
-
-/// An integer as an exact rational, without a floating-point conversion.
-pub fn rat_int(value: i64) -> Rational {
-    iprob::rat_int(value)
-}
 
 /// A usize as an exact rational.
 pub fn rat_usize(value: usize) -> Rational {
-    Rational::from_str(&value.to_string()).expect("a usize is an exact rational")
+    Rational::from_integer(value.into())
 }
 
 /// The error categories exposed by the JSON format.

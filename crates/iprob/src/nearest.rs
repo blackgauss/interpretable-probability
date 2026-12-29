@@ -32,6 +32,7 @@
 use crate::arrow::{same_space, MAX_ENTRIES};
 use crate::explain::table;
 use crate::given::View;
+use crate::linear::solve;
 use crate::{rat_int, rat_zero, Arrow, Error, Information, Quantity, Rational, Result, Space, Values};
 
 /// A choice of allowed quantities: [`Information`], for all that it settles, or a [`Span`].
@@ -142,35 +143,21 @@ impl<'a> Span<'a> {
         let n = self.makers.len();
         // What is left over must not go together with any of the quantities. That is one
         // equation for each.
-        let mut rows = vec![vec![rat_zero(); n + 1]; n];
+        let (mut together, mut with_f) = (vec![vec![rat_zero(); n]; n], vec![vec![rat_zero()]; n]);
         for i in 0..n {
             let weighed: Vec<Rational> = mu.weights().iter().zip(self.makers[i].values()).map(|(p, v)| p * v).collect();
             let with = |g: &[Rational]| -> Rational {
                 weighed.iter().zip(g).filter(|(w, v)| **w != rat_zero() && **v != rat_zero()).map(|(w, v)| w * v).sum()
             };
             for j in i..n {
-                rows[i][j] = with(self.makers[j].values());
-                rows[j][i] = rows[i][j].clone();
+                together[i][j] = with(self.makers[j].values());
+                together[j][i] = together[i][j].clone();
             }
-            rows[i][n] = with(f);
+            with_f[i][0] = with(f);
         }
-        let mut used = vec![false; n];
-        for c in 0..n {
-            // What is still on the diagonal is the square of what is new in this one.
-            if rows[c][c] == rat_zero() {
-                continue;
-            }
-            used[c] = true;
-            let pivot = rows[c][c].clone();
-            rows[c].iter_mut().for_each(|v| *v /= &pivot);
-            let row = rows[c].clone();
-            for (_, other) in rows.iter_mut().enumerate().filter(|(i, r)| *i != c && r[c] != rat_zero()) {
-                let factor = other[c].clone();
-                let changed = other.iter_mut().zip(&row).filter(|(_, r)| **r != rat_zero());
-                changed.for_each(|(v, r)| *v -= &factor * r);
-            }
-        }
-        Ok(rows.iter().zip(used).map(|(row, used)| if used { row[n].clone() } else { rat_zero() }).collect())
+        // Quantities that add nothing to those before them get the weight 0.
+        let (weights, _) = solve(&together, &with_f, 1).expect("there is always a nearest one");
+        Ok(weights.concat())
     }
 }
 

@@ -24,6 +24,7 @@
 
 use crate::arrow::MAX_ENTRIES;
 use crate::hidden::millionths;
+use crate::linear::solve_decimals;
 use crate::{rat_float, rat_zero, Arrow, Counts, Error, Rational, Result, Space};
 use rayon::prelude::*;
 
@@ -308,7 +309,7 @@ fn search(outcome: &Space, inputs: &[Input], rows: &[Row], price: f64, most: usi
             now.slope[j] -= prices[j] * weights[j];
             now.bend[j * m + j] += prices[j];
         }
-        let step = solve(&mut now.bend, &now.slope);
+        let step = solve_decimals(&mut now.bend, &now.slope, 1e-11);
         if let Some(step) = &step {
             let there: Vec<f64> = weights.iter().zip(step).map(|(w, s)| w + s).collect();
             if let Some(entropy) = moved(rows, total, &weights, step) {
@@ -361,41 +362,6 @@ fn moved(rows: &[Row], total: f64, weights: &[f64], step: &[f64]) -> Option<f64>
     };
     let sum = add_up(rows, 2, one);
     (sum[1] == 0.0).then_some(sum[0] / total)
-}
-
-/// Solve `a x = b` for a symmetric `a`, of which the lower half is given. Nothing if it
-/// is not safely positive definite.
-fn solve(a: &mut [f64], b: &[f64]) -> Option<Vec<f64>> {
-    let m = b.len();
-    for i in 0..m {
-        let own = a[i * m + i];
-        for j in 0..=i {
-            let (above, line) = a.split_at_mut(i * m);
-            let of = if j < i { &above[j * m..j * m + j] } else { &[] };
-            let known: f64 = match j < i {
-                true => line[..j].iter().zip(of).map(|(x, y)| x * y).sum(),
-                false => line[..j].iter().map(|x| x * x).sum(),
-            };
-            let left = line[j] - known;
-            if j < i {
-                line[j] = left / above[j * m + j];
-            } else if left > 1e-11 * own {
-                line[j] = left.sqrt();
-            } else {
-                return None;
-            }
-        }
-    }
-    let mut x = b.to_vec();
-    for i in 0..m {
-        let known: f64 = (0..i).map(|j| a[i * m + j] * x[j]).sum();
-        x[i] = (x[i] - known) / a[i * m + i];
-    }
-    for i in (0..m).rev() {
-        let known: f64 = (i + 1..m).map(|j| a[j * m + i] * x[j]).sum();
-        x[i] = (x[i] - known) / a[i * m + i];
-    }
-    Some(x)
 }
 
 /// Whether the weights put what happened strictly first in every case, in exact

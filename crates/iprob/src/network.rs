@@ -22,7 +22,7 @@
 //! assert!(learned.line > learned.error); // no straight line can do that
 //! ```
 
-use crate::gauss::solve;
+use crate::linear::{solve, solve_decimals};
 use crate::{rat_f64, rat_float, rat_int, rat_one, rat_zero, Error, Rational, Regions, Result};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -249,7 +249,8 @@ impl Draft {
             while better.is_none() && damping < 1e10 {
                 let mut damped = a.clone();
                 (0..n).for_each(|i| damped[i * n + i] += damping * (a[i * n + i] + 1e-6 * largest));
-                if let Some(step) = solve_decimals(damped, &b) {
+                let step = solve_decimals(&mut damped, &b, 0.0).filter(|step| step.iter().all(|x| x.is_finite()));
+                if let Some(step) = step {
                     let weights = self.weights.iter().zip(&step).map(|(w, s)| w + s).collect();
                     let next = Self { widths: self.widths.clone(), weights };
                     better = Some((next.error(xs, ys), next)).filter(|(e, _)| *e < error);
@@ -285,35 +286,6 @@ impl Draft {
         }
         self
     }
-}
-
-/// Solve `a x = b` for a positive `a`, of which the lower half is given.
-fn solve_decimals(mut a: Vec<f64>, b: &[f64]) -> Option<Vec<f64>> {
-    let n = b.len();
-    for i in 0..n {
-        for j in 0..=i {
-            let left: f64 = (0..j).map(|k| a[i * n + k] * a[j * n + k]).sum();
-            let v = a[i * n + j] - left;
-            if i == j {
-                if v.is_nan() || v <= 0.0 {
-                    return None;
-                }
-                a[i * n + i] = v.sqrt();
-            } else {
-                a[i * n + j] = v / a[j * n + j];
-            }
-        }
-    }
-    let mut x = b.to_vec();
-    for i in 0..n {
-        let left: f64 = (0..i).map(|k| a[i * n + k] * x[k]).sum();
-        x[i] = (x[i] - left) / a[i * n + i];
-    }
-    for i in (0..n).rev() {
-        let left: f64 = (i + 1..n).map(|k| a[k * n + i] * x[k]).sum();
-        x[i] = (x[i] - left) / a[i * n + i];
-    }
-    x.iter().all(|v| v.is_finite()).then_some(x)
 }
 
 /// The mean of each column.

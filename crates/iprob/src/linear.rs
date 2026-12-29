@@ -1,6 +1,72 @@
-//! Linear programs in exact fractions, small enough to write out in full.
+//! Linear equations, and linear programs in exact fractions, small enough to write out in full.
 
 use crate::{rat_int, rat_zero, Rational};
+
+/// Some `x` with `a x = b`, if there is one, and how many of the rows of `a` are
+/// independent. Unknowns that are not settled are 0.
+pub(crate) fn solve(a: &[Vec<Rational>], b: &[Vec<Rational>], wide: usize) -> Option<(Vec<Vec<Rational>>, usize)> {
+    let n = a.first().map_or(0, Vec::len);
+    let mut rows: Vec<Vec<Rational>> = a.iter().zip(b).map(|(a, b)| [a.as_slice(), b].concat()).collect();
+    let mut leads = vec![];
+    for c in 0..n {
+        let top = leads.len();
+        let Some(p) = (top..rows.len()).find(|&i| rows[i][c] != rat_zero()) else { continue };
+        rows.swap(top, p);
+        let lead = rows[top][c].clone();
+        rows[top].iter_mut().for_each(|x| *x /= &lead);
+        let line = rows[top].clone();
+        for row in rows.iter_mut().enumerate().filter(|(i, _)| *i != top).map(|(_, r)| r) {
+            let by = row[c].clone();
+            if by != rat_zero() {
+                let changed = row.iter_mut().zip(&line).filter(|(_, l)| **l != rat_zero());
+                changed.for_each(|(x, l)| *x -= &by * l);
+            }
+        }
+        leads.push(c);
+    }
+    if rows[leads.len()..].iter().any(|r| r[n..].iter().any(|x| *x != rat_zero())) {
+        return None;
+    }
+    let mut x = vec![vec![rat_zero(); wide]; n];
+    leads.iter().zip(&rows).for_each(|(&c, row)| x[c] = row[n..].to_vec());
+    Some((x, leads.len()))
+}
+
+/// Solve `a x = b` in decimals for a symmetric `a`, of which the lower half is given, and
+/// is written over. Nothing if `a` is not positive definite: what is new in each unknown must
+/// be more than the share `least` of its own entry.
+pub(crate) fn solve_decimals(a: &mut [f64], b: &[f64], least: f64) -> Option<Vec<f64>> {
+    let m = b.len();
+    for i in 0..m {
+        let own = a[i * m + i];
+        for j in 0..=i {
+            let (above, line) = a.split_at_mut(i * m);
+            let of = if j < i { &above[j * m..j * m + j] } else { &[] };
+            let known: f64 = match j < i {
+                true => line[..j].iter().zip(of).map(|(x, y)| x * y).sum(),
+                false => line[..j].iter().map(|x| x * x).sum(),
+            };
+            let left = line[j] - known;
+            if j < i {
+                line[j] = left / above[j * m + j];
+            } else if left > least * own {
+                line[j] = left.sqrt();
+            } else {
+                return None;
+            }
+        }
+    }
+    let mut x = b.to_vec();
+    for i in 0..m {
+        let known: f64 = (0..i).map(|j| a[i * m + j] * x[j]).sum();
+        x[i] = (x[i] - known) / a[i * m + i];
+    }
+    for i in (0..m).rev() {
+        let known: f64 = (i + 1..m).map(|j| a[j * m + i] * x[j]).sum();
+        x[i] = (x[i] - known) / a[i * m + i];
+    }
+    Some(x)
+}
 
 /// The answer to "make `c x` as small as possible, with `a x = b` and `x >= 0`".
 /// Either way it comes with a proof.
