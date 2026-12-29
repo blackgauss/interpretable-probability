@@ -396,6 +396,7 @@ sample size, not only for large ones:
 
 - `proportion` gives an interval for a chance (Clopper and Pearson).
 - `fisher` tests whether the rows of a table, of any shape, differ by more than luck.
+- `Independence::luck` does so among cases that are alike in other ways, for large samples too.
 - `adjusted_effect` and `effect_bounds` give the range of a causal effect, with the
   sampling error included.
 
@@ -528,8 +529,27 @@ comparisons are exact.
   are linked themselves, and no arrow is shared. Otherwise it can fail.
 - `Change::bits` gives the distance between any two distributions. Seen through an arrow, it
   never grows.
-- In a sample, a gap is seldom exactly 0, even if the class is right. `gap` does not say
-  whether one is more than luck.
+- In a sample, a gap is seldom exactly 0, even if the class is right.
+
+`test` says whether a gap is more than luck. If two variables are independent among cases
+that are alike in some others, shuffling one of them among those cases changes nothing. So
+it shuffles, and counts how often luck gives at least the gap that was seen.
+`cargo run --release --example more_than_luck` draws days from the same made-up world, and
+looks at the link that exercise -> sleep -> mood leaves out:
+
+| days | gap | luck gives that | ruled out |
+|---|---|---|---|
+| 50 | 0.0343 bits | 34% of the time | no |
+| 500 | 0.0085 bits | 5% of the time | not quite |
+| 5,000 | 0.0066 bits | 0.01% of the time, the least that 9,999 shuffles can say | yes |
+
+- The promise holds for samples of any size: with a limit of 1 in 20, something true is ruled
+  out in at most 1 of 20 samples. `ruled_out` keeps to that for all parts of a class together.
+- It asks about one link at a time, and so it sees far smaller effects than `Candidates`, which
+  judges all shapes at once. It does not say what shape an effect has.
+- **Count each person once.** Many draws from the same person are not independent, and then
+  luck looks rarer than it is.
+- Whether one arrow serves in several places is not tested.
 
 ### One rule in many places
 
