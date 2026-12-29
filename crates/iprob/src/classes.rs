@@ -31,7 +31,7 @@
 //! nobody sees, hide them with [`ModelClass::hide`].
 
 use crate::causal::{conditional, Diagram};
-use crate::{rat_int, rat_zero, Arrow, Error, Rational, Result, Space};
+use crate::{rat_int, rat_zero, Arrow, Counts, Error, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use std::collections::BTreeSet;
@@ -339,14 +339,26 @@ impl ModelClass {
     /// `extra` is added to every count, so with more than 0 nothing is held to be
     /// impossible. A row that still has no counts is uniform.
     pub fn learn(&self, cases: &[Vec<usize>], extra: &Rational) -> Result<Diagram> {
+        self.learn_from(cases.iter().map(|case| (case, 1)), extra)
+    }
+
+    /// [`ModelClass::learn`] from counts, which is faster if many cases are alike. They
+    /// are draws from one population ([`Counts::drawn`]) of the variables of this class,
+    /// in any order. Others that were counted with them are left out.
+    pub fn learn_counts(&self, counts: &Counts, extra: &Rational) -> Result<Diagram> {
+        let variables: Vec<&Space> = self.shape.variables.iter().map(|v| &v.space).collect();
+        self.learn_from(counts.cases(&variables)?.iter().map(|(case, often)| (case, *often)), extra)
+    }
+
+    fn learn_from<'a>(&self, cases: impl Iterator<Item = (&'a Vec<usize>, u64)>, extra: &Rational) -> Result<Diagram> {
         if *extra < rat_zero() {
             return Err(Error::Malformed("the extra counts must not be negative".into()));
         }
         let variables = &self.shape.variables;
-        let mut counts: Vec<Vec<i64>> = (0..variables.len())
+        let mut counts: Vec<Vec<u64>> = (0..variables.len())
             .map(|at| if self.same[at] == at { vec![0; variables[at].arrow.source().size() * variables[at].space.size()] } else { vec![] })
             .collect();
-        for case in cases {
+        for (case, often) in cases {
             let fits = case.len() <= variables.len() && case.iter().zip(variables).all(|(&x, v)| x < v.space.size());
             if !fits {
                 return Err(Error::Malformed(format!("the case {case:?} does not fit the variables")));
@@ -354,15 +366,15 @@ impl ModelClass {
             for (at, &value) in case.iter().enumerate() {
                 let v = &variables[at];
                 let row = v.causes.iter().fold(0, |k, &c| k * variables[c].space.size() + case[c]);
-                counts[self.same[at]][row * v.space.size() + value] += 1;
+                counts[self.same[at]][row * v.space.size() + value] += often;
             }
         }
         let rows: Vec<Vec<Vec<Rational>>> = counts
             .iter()
             .zip(variables)
             .map(|(counts, v)| {
-                let row = |row: &[i64]| {
-                    let row: Vec<Rational> = row.iter().map(|&c| rat_int(c) + extra).collect();
+                let row = |row: &[u64]| {
+                    let row: Vec<Rational> = row.iter().map(|&c| Rational::from_integer(c.into()) + extra).collect();
                     let total: Rational = row.iter().sum();
                     if total == rat_zero() {
                         return vec![rat_int(1) / rat_int(row.len() as i64); row.len()];

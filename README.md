@@ -399,6 +399,32 @@ The weights are decimals, and the ceiling holds up to their rounding. There are 
 intervals for the weights yet. Neural networks stack such arrows, which removes that
 limit but also the ceiling. They are not covered yet.
 
+### What depends on what
+
+These pieces are enough to explore a table that you know nothing about. `learn_counts`
+learns a small class from counts, and `score_counts` says how well it predicts other
+counts. A column depends on another if knowing that one makes the score better.
+
+`cargo run --example what_depends_on_what` does this for the made-up sales of some coffee
+shops, over two months:
+
+```text
+         made from      1st alone     1st     2nd  2nd at best
+shop                        1.585   1.585   1.585        1.585
+weather  shop               0.997   0.951   0.951        0.951
+card     shop               0.997   0.636   0.636        0.636
+drink    weather            0.984   0.587   0.587        0.587
+offer    weather            0.998   0.604   1.364        0.989  <- another rule now
+cake     offer, drink       0.996   0.815   0.718        0.718
+```
+
+The numbers are bits for each sale, and less is better. The columns in `made from` are
+those that the data were made with. In the second month the tills gave out offers by
+another rule, and what was learned in the first is worse than knowing nothing.
+
+It is a search in steps, for columns in a given order. It can miss columns that only help
+together, and what predicts something need not cause it.
+
 ## Reading a formula
 
 `read` takes a model written as a formula and the variables there are, and says what it

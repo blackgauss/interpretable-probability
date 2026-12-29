@@ -28,7 +28,7 @@
 //! ```
 
 use crate::arrow::MAX_ENTRIES;
-use crate::{rat_f64, rat_int, rat_one, rat_zero, Arrow, Diagram, Error, ModelClass, Rational, Result, Space};
+use crate::{rat_f64, rat_int, rat_one, rat_zero, Arrow, Counts, Diagram, Error, ModelClass, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
@@ -314,13 +314,17 @@ impl HiddenClass {
             }
             *different.entry(case).or_default() += 1.0;
         }
-        if cases.is_empty() {
+        self.planned(different.into_iter().map(|(c, n)| (c.clone(), n)).collect())
+    }
+
+    fn planned(&self, different: Vec<(Vec<usize>, f64)>) -> Result<Cases> {
+        if different.is_empty() {
             return Err(Error::Malformed("there are no cases".into()));
         }
-        let lengths: BTreeSet<usize> = cases.iter().map(Vec::len).collect();
+        let lengths: BTreeSet<usize> = different.iter().map(|(c, _)| c.len()).collect();
         let plans = lengths.into_iter().map(|n| Ok((n, self.plan(n)?))).collect::<Result<_>>()?;
-        let different = different.into_iter().map(|(c, n)| (c.clone(), n)).collect();
-        Ok(Cases { different, plans, total: cases.len() as f64 })
+        let total = different.iter().map(|(_, n)| n).sum();
+        Ok(Cases { different, plans, total })
     }
 
     /// The average score, and how often each entry of each arrow is expected to have
@@ -372,6 +376,16 @@ impl HiddenClass {
     /// impossible in the model.
     pub fn score(&self, model: &Diagram, cases: &[Vec<usize>]) -> Result<f64> {
         Ok(self.average(&self.arrows(model)?, &self.cases(cases)?))
+    }
+
+    /// [`HiddenClass::score`] on counts, which is faster if many cases are alike. They are
+    /// draws from one population ([`Counts::drawn`]) of everything that is seen, in any
+    /// order. Others that were counted with them are left out.
+    pub fn score_counts(&self, model: &Diagram, counts: &Counts) -> Result<f64> {
+        let seen = self.class.shape.variables.iter().zip(&self.hidden).filter(|(_, h)| !**h);
+        let cases = counts.cases(&seen.map(|(v, _)| &v.space).collect::<Vec<_>>())?;
+        let cases = self.planned(cases.into_iter().map(|(c, n)| (c, n as f64)).collect())?;
+        Ok(self.average(&self.arrows(model)?, &cases))
     }
 
     /// Learn from cases, each listing the values of the seen variables as numbers from
@@ -627,6 +641,45 @@ mod tests {
 
     fn two(name: &str) -> Space {
         Space::numbered(name, 2).unwrap()
+    }
+
+    /// Counts say the same as the cases one by one, bit for bit, also when other variables
+    /// were counted with them and the order is different.
+    #[test]
+    fn counts_and_single_cases_agree() {
+        let g = &mut rng(111);
+        for _ in 0..20 {
+            let (hidden, model) = some(g);
+            let spaces: Vec<Space> = hidden.class.shape.variables.iter().map(|v| v.space.clone()).collect();
+            let cases: Vec<Vec<usize>> =
+                (0..200).map(|_| spaces.iter().map(|s| g.random_range(0..s.size())).collect()).collect();
+            // counted backwards, with one more variable in front
+            let target = spaces.iter().rev().fold(two("more"), |all, s| all.times(s));
+            let mut often = vec![0; target.size()];
+            for case in &cases {
+                let at = case.iter().zip(&spaces).rev().fold(g.random_range(0..2), |k, (x, s)| k * s.size() + x);
+                often[at] += 1;
+            }
+            let counts = Counts::drawn(&target, &often).unwrap();
+            let class = hidden.class();
+            assert_eq!(class.learn(&cases, &r(1, 3)).unwrap(), class.learn_counts(&counts, &r(1, 3)).unwrap());
+            let seen: Vec<Vec<usize>> = cases
+                .iter()
+                .map(|c| c.iter().zip(&hidden.hidden).filter(|(_, h)| !**h).map(|(x, _)| *x).collect())
+                .collect();
+            assert_eq!(hidden.score(&model, &seen).unwrap(), hidden.score_counts(&model, &counts).unwrap());
+        }
+        let class = ModelClass::new().with(&two("a"), &[]).unwrap();
+        let bad = |space: Space, counts: &[u64]| {
+            let counts = Counts::drawn(&space, counts).unwrap();
+            let model = class.learn(&[vec![0]], &rat_one()).unwrap();
+            (class.learn_counts(&counts, &rat_one()).is_err(), class.hide(&[]).unwrap().score_counts(&model, &counts).is_err())
+        };
+        assert_eq!(bad(two("b"), &[1, 1]), (true, true)); // not counted
+        assert_eq!(bad(Space::new("a", &["no", "yes"]).unwrap(), &[1, 1]), (true, true)); // other values
+        assert_eq!(bad(two("a"), &[0, 0]), (false, true)); // nothing seen: only the extra counts are left
+        let apart = Counts::new(&two("from"), &two("a"), &[vec![1, 1], vec![1, 1]]).unwrap();
+        assert!(class.learn_counts(&apart, &rat_one()).is_err()); // two populations
     }
 
     /// A random class on six variables, some hidden and some with the same arrow, and a

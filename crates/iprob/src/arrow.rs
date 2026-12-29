@@ -96,6 +96,11 @@ impl Space {
         found.ok_or_else(|| Error::Malformed(format!("`{}` has no factor `{name}`", self.name())))
     }
 
+    /// One factor on its own.
+    pub(crate) fn only(&self, k: usize) -> Space {
+        Space { factors: vec![self.factors[k].clone()] }
+    }
+
     /// The point with this label.
     pub fn point(&self, label: &str) -> Result<usize> {
         let found = (0..self.size()).find(|&i| self.label(i) == label);

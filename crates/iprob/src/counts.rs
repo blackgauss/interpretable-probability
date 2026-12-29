@@ -28,6 +28,7 @@
 
 use crate::causal::{respond, Bounds};
 use crate::{rat_int, rat_one, rat_zero, Arrow, Error, Rational, Result, Space};
+use std::collections::BTreeMap;
 use num_bigint::BigInt;
 
 /// Interval ends are multiples of one over this, rounded outwards.
@@ -94,6 +95,28 @@ impl Counts {
     /// The counts, one row per point of the source.
     pub fn rows(&self) -> &[Vec<u64>] {
         &self.rows
+    }
+
+    /// The different cases of these variables, each with how often it came. The counts are
+    /// draws of at least these, in any order.
+    pub(crate) fn cases(&self, variables: &[&Space]) -> Result<Vec<(Vec<usize>, u64)>> {
+        if self.source.size() != 1 {
+            return Err(Error::Malformed("the draws must come from one population".into()));
+        }
+        let mut picks = vec![];
+        for v in variables {
+            let k = self.target.factor(&v.name())?;
+            if self.target.only(k) != **v {
+                return Err(Error::Malformed(format!("`{}` has other values here", v.name())));
+            }
+            picks.push(k);
+        }
+        let mut often: BTreeMap<Vec<usize>, u64> = BTreeMap::new();
+        for (i, &count) in self.rows[0].iter().enumerate().filter(|(_, c)| **c > 0) {
+            let at = self.target.split(i);
+            *often.entry(picks.iter().map(|&k| at[k]).collect()).or_default() += count;
+        }
+        Ok(often.into_iter().collect())
     }
 
     /// The share of each thing among the draws: the likeliest arrow, though not a
