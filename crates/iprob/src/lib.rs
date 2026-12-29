@@ -91,7 +91,7 @@ pub use explain::{explain, Explanation, Term};
 pub use formula::{read, typical_shared, Fitted, Reading, Step};
 pub use gauss::{Gauss, GaussComparison, GaussInverse};
 pub use given::{given, Given, View};
-pub use hidden::{HiddenClass, Learned, Meaning};
+pub use hidden::{AtMost, HiddenClass, Learned, Meaning};
 pub use information::Information;
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use luck::Test;

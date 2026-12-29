@@ -639,6 +639,28 @@ signs of illness, and the signs settle them. With only two of the signs, another
 of diseases, as common as 46% and 54% instead of 30% and 70%, fits every record just
 as well.
 
+**Does something hidden help to predict, or does it only fit this sample better?** `gap` and
+`unseen` work here too, and can be compared with those of classes without anything hidden.
+`cargo run --release --example does_hiding_help` asks it twice, in bits:
+
+| | 300 made-up patients, two hidden diseases | | Berkeley admissions | |
+|---|---|---|---|---|
+| | distance | new draw | distance | new draw |
+| no links | 0.4496 | 4.7228 | 0.3343 | 4.4991 |
+| all links | 0.0000 | 4.4001 | 0.0000 | **4.1699** |
+| 2 hidden groups | 0.0511 | **4.3535** | 0.0548 | 4.2216 |
+| 3 hidden groups | 0.0365 | 4.3826 | 0.0106 | 4.1797 |
+| 4 hidden groups | | | 0.0000 | **4.1699** |
+
+For the patients, two groups predict best, although other models are nearer to the sample.
+For the admissions, hidden groups only catch up once they can say everything that the table does.
+
+- **The distance is an upper limit.** The search may have missed a nearer model, so a
+  distance above 0 does not show that the class fails. It is not split into parts either.
+- `unseen` searches again for each different draw that it leaves out. With too few starts it
+  can be off, so try another seed.
+- Whether a gap is more than luck is not tested here. Shuffling needs to know who is alike.
+
 Learning uses decimals, unlike the rest, and the model it returns is rounded to
 fractions of about a millionth. The score is that of the rounded model.
 

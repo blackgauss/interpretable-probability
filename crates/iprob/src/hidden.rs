@@ -29,7 +29,7 @@
 
 use crate::arrow::MAX_ENTRIES;
 use crate::eliminate::order;
-use crate::{rat_f64, rat_int, rat_one, rat_zero, Arrow, Counts, Diagram, Error, ModelClass, Rational, Result, Space};
+use crate::{change, rat_f64, rat_int, rat_one, rat_zero, Arrow, Bits, Counts, Diagram, Error, ModelClass, Rational, Result, Space};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
@@ -57,6 +57,18 @@ pub struct Learned {
     /// How many rounds the best attempt took.
     pub rounds: usize,
     /// Whether it had stopped improving by then.
+    pub settled: bool,
+}
+
+/// A model near some data. See [`HiddenClass::gap`].
+#[derive(Debug, Clone)]
+pub struct AtMost {
+    /// The best model found, in fractions of about a millionth.
+    pub model: Diagram,
+    /// The distance from the data to this model, exactly. The nearest model of the class
+    /// is at most this far.
+    pub bits: Bits,
+    /// Whether the search had stopped improving.
     pub settled: bool,
 }
 
@@ -380,10 +392,13 @@ impl HiddenClass {
     /// draws from one population ([`Counts::drawn`]) of everything that is seen, in any
     /// order. Others that were counted with them are left out.
     pub fn score_counts(&self, model: &Diagram, counts: &Counts) -> Result<f64> {
+        Ok(self.average(&self.arrows(model)?, &self.counted(counts)?))
+    }
+
+    fn counted(&self, counts: &Counts) -> Result<Cases> {
         let seen = self.class.shape.variables.iter().zip(&self.hidden).filter(|(_, h)| !**h);
         let cases = counts.cases(&seen.map(|(v, _)| &v.space).collect::<Vec<_>>())?;
-        let cases = self.planned(cases.into_iter().map(|(c, n)| (c, n as f64)).collect())?;
-        Ok(self.average(&self.arrows(model)?, &cases))
+        self.planned(cases.into_iter().map(|(c, n)| (c, n as f64)).collect())
     }
 
     /// Learn from cases, each listing the values of the seen variables as numbers from
@@ -394,30 +409,50 @@ impl HiddenClass {
     /// (expectation and maximisation). No round makes the fit worse. The best end is
     /// kept. The same `seed` gives the same answer.
     pub fn learn(&self, cases: &[Vec<usize>], tries: usize, seed: u64) -> Result<Learned> {
-        let cases = self.cases(cases)?;
+        self.learn_from(&self.cases(cases)?, tries, seed)
+    }
+
+    /// The best end of a climb from each of `tries` random starts, the rounds it took and
+    /// whether it settled. `extra` is added to how often each entry was used.
+    fn climb(&self, cases: &Cases, extra: f64, tries: usize, seed: u64) -> Result<(Tables, usize, bool)> {
+        const ROUNDS: usize = 2_000;
         let g = &mut ChaCha8Rng::seed_from_u64(seed);
         let starts: Vec<Tables> = (0..tries).map(|_| self.start(g)).collect();
-        let climb = |mut arrows: Tables| {
-            const ROUNDS: usize = 2_000;
+        let one = |mut arrows: Tables| {
             let mut before = f64::NEG_INFINITY;
             for round in 0..ROUNDS {
-                let (score, counts) = self.expect(&arrows, &cases);
+                let (score, counts) = self.expect(&arrows, cases);
+                let score = score + self.favour(&arrows, extra) / cases.total;
                 if score - before < 1e-10 {
                     return (score, arrows, round, true);
                 }
                 before = score;
-                self.correct(&mut arrows, &counts);
+                self.correct(&mut arrows, &counts, extra);
             }
-            (self.average(&arrows, &cases), arrows, ROUNDS, false)
+            (self.average(&arrows, cases) + self.favour(&arrows, extra) / cases.total, arrows, ROUNDS, false)
         };
-        let ends: Vec<_> = starts.into_iter().map(climb).collect();
+        let ends: Vec<_> = starts.into_iter().map(one).collect();
         let best = ends.into_iter().reduce(|a, b| if b.0 > a.0 { b } else { a });
         let (_, arrows, rounds, settled) = best.ok_or_else(|| Error::Malformed("it needs at least one try".into()))?;
+        Ok((arrows, rounds, settled))
+    }
+
+    /// What the extra uses add to the logarithm of the chance of all cases.
+    fn favour(&self, arrows: &Tables, extra: f64) -> f64 {
+        if extra == 0.0 {
+            return 0.0;
+        }
+        let own = arrows.iter().enumerate().filter(|(at, _)| self.class.same[*at] == *at);
+        extra * own.flat_map(|(_, a)| a).map(|x| x.ln()).sum::<f64>()
+    }
+
+    fn learn_from(&self, cases: &Cases, tries: usize, seed: u64) -> Result<Learned> {
+        let (arrows, rounds, settled) = self.climb(cases, 0.0, tries, seed)?;
         // What has nearly vanished becomes 0, unless that rules out a case.
         let (mut model, mut score) = (Diagram::new(), f64::NEG_INFINITY);
         for least in [0, 1] {
             model = self.rounded(&arrows, least)?;
-            score = self.average(&self.arrows(&model)?, &cases);
+            score = self.average(&self.arrows(&model)?, cases);
             if score > f64::NEG_INFINITY {
                 break;
             }
@@ -426,6 +461,71 @@ impl HiddenClass {
         cases.different.iter().for_each(|(c, n)| *lengths.entry(c.len()).or_default() += n);
         let ceiling = cases.different.iter().map(|(c, n)| n * (n / lengths[&c.len()]).ln()).sum::<f64>() / cases.total;
         Ok(Learned { model, score, ceiling, rounds, settled })
+    }
+
+    /// How far this class is from a distribution **at most**: a near model, found by the
+    /// search of [`HiddenClass::learn`], and its exact distance. Variables that the class
+    /// does not have are left out.
+    ///
+    /// The search can miss the nearest model, and nothing says how much nearer that is. So
+    /// unlike [`ModelClass::gap`], a distance above 0 does not show that the class fails.
+    /// It is not split into parts either, as some of the links go to what nobody sees.
+    pub fn gap(&self, data: &Arrow, tries: usize, seed: u64) -> Result<AtMost> {
+        data.measure()?; // a distribution, not an arrow from somewhere
+        let picks: Vec<usize> = self.seen().iter().map(|n| data.target().factor(n)).collect::<Result<_>>()?;
+        let data = data.then(&Arrow::wires(data.target(), &picks)?)?;
+        let space = data.target();
+        for (k, v) in self.class.shape.variables.iter().zip(&self.hidden).filter(|(_, h)| !**h).map(|(v, _)| v).enumerate() {
+            if space.only(k) != v.space {
+                return Err(Error::Malformed(format!("`{}` has other values here", v.space.name())));
+            }
+        }
+        let often = data.at(0).iter().enumerate().filter(|(_, p)| **p > rat_zero());
+        let cases = self.planned(often.map(|(i, p)| (space.split(i), rat_f64(p))).collect())?;
+        let Learned { model, settled, .. } = self.learn_from(&cases, tries, seed)?;
+        let names = self.seen();
+        let seen = model.joint(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let bits = change(&seen, &data)?.bits();
+        let bits = bits.ok_or_else(|| Error::Malformed("every model found rules out some of the data".into()))?;
+        Ok(AtMost { model, bits, settled })
+    }
+
+    /// How many bits it takes on average to tell a draw that the model has not seen, as
+    /// [`ModelClass::unseen`] does. The two can be compared if the same variables are seen
+    /// and `extra` is the same. So this tells whether something hidden helps to predict,
+    /// or only fits this sample better.
+    ///
+    /// Each draw is left out in turn, and a model is searched for from scratch with the
+    /// others, from `tries` starts. `extra` is added to how often each entry of each arrow
+    /// was used, also for the hidden ones. **A small difference can be luck.**
+    ///
+    /// All searches begin at the same starts, so that they tend to end at the same kind of
+    /// model. If they do not, the result can be off, and even be too good. So use several
+    /// starts, and see whether another `seed` gives the same.
+    ///
+    /// Draws that are alike are done together. The time grows with the square of how many
+    /// different ones there are.
+    pub fn unseen(&self, counts: &Counts, extra: &Rational, tries: usize, seed: u64) -> Result<f64> {
+        if *extra <= rat_zero() {
+            return Err(Error::Malformed("the extra counts must be more than 0".into()));
+        }
+        let all = self.counted(counts)?;
+        if all.total < 2.0 {
+            return Err(Error::Malformed("it takes at least two draws to leave one out".into()));
+        }
+        // Each search gets the same seed. With different ends, this would mix several models.
+        let one = |i: usize| -> Result<f64> {
+            let (case, often) = &all.different[i];
+            let mut rest = all.different.clone();
+            rest[i].1 -= 1.0;
+            if rest[i].1 == 0.0 {
+                rest.remove(i);
+            }
+            let (arrows, _, _) = self.climb(&self.planned(rest)?, rat_f64(extra), tries, seed)?;
+            Ok(-often * all.plans[&case.len()].run(&arrows, case, None))
+        };
+        let sums: Vec<f64> = (0..all.different.len()).into_par_iter().map(one).collect::<Result<_>>()?;
+        Ok(sums.iter().sum::<f64>() / all.total / std::f64::consts::LN_2)
     }
 
     fn rows(&self, at: usize) -> usize {
@@ -444,13 +544,14 @@ impl HiddenClass {
         self.class.shape.variables.iter().enumerate().map(table).collect()
     }
 
-    /// Make each arrow match how often it was used. Rows never used stay as they are.
-    fn correct(&self, arrows: &mut Tables, counts: &Tables) {
+    /// Make each arrow match how often it was used, with `extra` uses of each entry. Rows
+    /// never used stay as they are.
+    fn correct(&self, arrows: &mut Tables, counts: &Tables, extra: f64) {
         for (at, (arrow, counts)) in arrows.iter_mut().zip(counts).enumerate() {
             for (row, counts) in arrow.chunks_mut(self.rows(at)).zip(counts.chunks(self.rows(at))) {
-                let total: f64 = counts.iter().sum();
+                let total = counts.iter().sum::<f64>() + extra * counts.len() as f64;
                 if total > 0.0 {
-                    row.iter_mut().zip(counts).for_each(|(r, c)| *r = c / total);
+                    row.iter_mut().zip(counts).for_each(|(r, c)| *r = (c + extra) / total);
                 }
             }
         }
@@ -772,7 +873,7 @@ mod tests {
                 let (score, counts) = class.expect(&arrows, &listed);
                 assert!(score >= before - 1e-12, "{before} then {score}");
                 before = score;
-                class.correct(&mut arrows, &counts);
+                class.correct(&mut arrows, &counts, 0.0);
             }
             let learned = class.learn(&cases, 2, 1).unwrap();
             assert!(learned.score <= learned.ceiling + 1e-12);
@@ -914,6 +1015,74 @@ mod tests {
         assert_eq!(class.meaning(&learned.model, "die 200").unwrap(), Meaning::Unsettled);
     }
 
+    /// What is known exactly without anything hidden has to come out of the search too.
+    #[test]
+    fn with_nothing_to_hide_the_gap_and_the_unseen_are_those_of_the_class() {
+        let g = &mut rng(71);
+        let space = two("a").times(&two("b")).times(&two("c"));
+        for round in 0..20 {
+            let often: Vec<u64> = (0..8).map(|_| [0, 1, 3, 20][g.random_range(0..4)] + 1).collect();
+            let counts = Counts::drawn(&space, &often).unwrap();
+            let extra = Rational::new(1.into(), (1 + round % 3).into());
+            let apart = ["a", "b", "c"].iter().fold(ModelClass::new(), |m, n| m.with(&two(n), &[]).unwrap());
+            let chain = ModelClass::new().with(&two("a"), &[]).unwrap().with(&two("b"), &["a"]).unwrap().with(&two("c"), &["b"]).unwrap();
+            for (hidden, class) in [(apart.hide(&[]).unwrap(), &apart), (chain.hide(&[]).unwrap(), &chain)] {
+                let unseen = hidden.unseen(&counts, &extra, 1, 1).unwrap();
+                assert!((unseen - class.unseen(&counts, &extra).unwrap().value()).abs() < 1e-9);
+                let data = counts.frequencies().unwrap();
+                let (near, best) = (hidden.gap(&data, 1, 1).unwrap(), class.gap(&data).unwrap().total());
+                // only rounded to millionths
+                assert!((-1e-15..1e-9).contains(&(near.bits.value() - best.value())), "{} {best}", near.bits);
+            }
+        }
+    }
+
+    #[test]
+    fn a_hidden_gap_is_the_distance_of_its_model() {
+        let truth = groups();
+        let seen = ["a", "b", "c"];
+        let signs: Vec<Space> = truth.variables[1..].iter().map(|v| v.space.clone()).collect();
+        let class = HiddenClass::mixture(&truth.variables[0].space, &signs).unwrap();
+        let near = class.gap(&truth.joint(&seen).unwrap(), 5, 1).unwrap();
+        assert!(near.settled && near.bits.value() < 1e-6, "{}", near.bits);
+
+        // three signs that agree in an odd way, which two groups cannot say
+        let odd = [4, 0, 0, 4, 0, 4, 4, 0].map(|n| Rational::new(n.into(), 16.into()));
+        let odd = Arrow::state(truth.joint(&seen).unwrap().target(), &odd).unwrap();
+        let near = class.gap(&odd, 5, 1).unwrap();
+        assert!(near.bits.value() > 0.1);
+        let cases: Vec<Vec<usize>> = [0, 3, 5, 6].iter().map(|&i| odd.target().split(i)).collect();
+        let learned = class.learn(&cases, 5, 1).unwrap();
+        assert!((near.bits.value() - (learned.ceiling - learned.score) / std::f64::consts::LN_2).abs() < 1e-9);
+        assert_eq!(change(&near.model.joint(&seen).unwrap(), &odd).unwrap().bits(), Some(near.bits));
+    }
+
+    #[test]
+    fn extra_uses_never_make_a_round_worse() {
+        let g = &mut rng(72);
+        for _ in 0..20 {
+            let (class, model) = some(g);
+            let names = class.seen();
+            let length = names.len();
+            let cases: Vec<Vec<usize>> = (0..30)
+                .map(|_| {
+                    let sizes = model.variables.iter().filter(|v| names.contains(&v.space.name())).map(|v| v.space.size());
+                    sizes.map(|n| g.random_range(0..n)).take(length).collect()
+                })
+                .collect();
+            let cases = class.cases(&cases).unwrap();
+            let mut arrows = class.start(g);
+            let mut before = f64::NEG_INFINITY;
+            for _ in 0..30 {
+                let (score, counts) = class.expect(&arrows, &cases);
+                let score = score + class.favour(&arrows, 0.5) / cases.total;
+                assert!(score > before - 1e-12, "{score} {before}");
+                before = score;
+                class.correct(&mut arrows, &counts, 0.5);
+            }
+        }
+    }
+
     #[test]
     fn it_refuses_what_makes_no_sense() {
         let class = HiddenClass::mixture(&two("g"), &[two("a"), two("b")]).unwrap();
@@ -922,5 +1091,13 @@ mod tests {
         assert!(class.class.hide(&["z"]).is_err());
         assert!(class.score(&Diagram::new(), &[vec![0]]).is_err());
         assert_eq!(class.learn(&[vec![]], 1, 0).unwrap().score, 0.0);
+        let half = Rational::new(1.into(), 2.into());
+        let counts = |n| Counts::drawn(&two("a").times(&two("b")), &[n, 0, 0, 0]).unwrap();
+        assert!(class.unseen(&counts(1), &half, 1, 0).is_err() && class.unseen(&counts(2), &rat_zero(), 1, 0).is_err());
+        assert!(class.unseen(&counts(2), &half, 0, 0).is_err() && class.unseen(&counts(2), &half, 1, 0).is_ok());
+        let data = counts(1).frequencies().unwrap();
+        assert!(class.gap(&data, 0, 0).is_err() && class.gap(&Arrow::uniform(&two("a")).unwrap(), 1, 0).is_err());
+        let other = Space::numbered("b", 3).unwrap();
+        assert!(class.gap(&Arrow::uniform(&two("a").times(&other)).unwrap(), 1, 0).is_err());
     }
 }
