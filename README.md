@@ -399,6 +399,44 @@ The weights are decimals, and the ceiling holds up to their rounding. There are 
 intervals for the weights yet. Neural networks stack such arrows, which removes that
 limit but also the ceiling. They are not covered yet.
 
+## Reading a formula
+
+`read` takes a model written as a formula and the variables there are, and says what it
+means before any data come in: `read("click ~ site", &variables)`.
+
+```mermaid
+graph LR
+  v0["site"]
+  v1(["weights"])
+  v2["click"]
+  v0 --> v2
+  v1 --> v2
+```
+
+`describe` lists the arrows, what is taken to be independent, what else is assumed, and how
+the model is put together and fitted, in terms of arrows. `mermaid` gives the drawing, and
+`fit` the numbers. If there is a variable `device` that the formula leaves out, one line is
+
+```text
+click and device are independent given site and weights.
+```
+
+Leaving something out is a claim. These lines are worked out from the diagram, not written
+down for each kind of formula, so the same formula always gets the same reading.
+
+| formula | outcome | the model |
+|---|---|---|
+| `y ~ x + z` | a number, from numbers | linear regression |
+| `y ~ x + z` | a choice, from numbers and choices | logistic regression |
+| `y ~ (1 \| group)` | one of two | partial pooling |
+
+That is all it reads so far. Anything else is refused with a reason, such as `x * z`,
+`x + (1 | group)`, and groups of numbers. A reading says what a model assumes, not whether
+that is true, and its arrows are not causes.
+
+`cargo run --example read_a_formula` reads three formulas, and then shows data in which the
+line above is wrong.
+
 ## Using it
 
 Both crates are libraries, and each has a program that reads JSON:

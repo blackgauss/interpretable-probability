@@ -27,6 +27,8 @@
 //! [`regions`] has arrows without chance that cut space into regions, such as decision
 //! trees and small neural networks, and [`network`] trains such networks.
 //!
+//! [`formula`] reads a statistical model written as a formula, and says what it assumes.
+//!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
 //!
@@ -49,6 +51,7 @@ pub mod classes;
 pub mod counts;
 pub mod decide;
 pub mod explain;
+pub mod formula;
 pub mod gauss;
 pub mod given;
 pub mod hidden;
@@ -69,6 +72,7 @@ pub use counts::{adjusted_effect, effect_bounds, fisher, proportion, Counts, Int
 pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};
 pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
+pub use formula::{read, typical_shared, Fitted, Reading, Step};
 pub use gauss::{Gauss, GaussComparison, GaussInverse};
 pub use given::{given, Given};
 pub use hidden::{HiddenClass, Learned, Meaning};
