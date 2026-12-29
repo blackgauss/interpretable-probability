@@ -12,7 +12,7 @@
 //! Bayes' rule leaves this category: which group a measurement comes from depends on the
 //! measurement, by a formula with square roots and exponentials. These are no fractions,
 //! so [`Mixed::which`] gives ranges that are certain to hold the chances, not rounded
-//! numbers.
+//! numbers. (Without chance, numbers can decide: see [`crate::regions`].)
 //!
 //! ```rust
 //! use iprob::{Arrow, Gauss, Mixed, Rational, Space};

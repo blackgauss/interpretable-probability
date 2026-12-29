@@ -1,8 +1,9 @@
 //! Trained models as diagrams. Naive Bayes copies the label once per feature, sends
 //! each copy through its own likelihood, and inverts. A Markov chain uses one arrow
-//! at every step. Linear regression and ridge condition a normal distribution.
+//! at every step. Linear regression and ridge condition a normal distribution. A decision
+//! tree cuts space into regions.
 
-use iprob::{Arrow, Gauss, ModelClass, Rational, Space};
+use iprob::{Arrow, Cut, Extreme, Gauss, ModelClass, Rational, Regions, Space};
 use serde_json::{json, Value};
 use std::str::FromStr;
 
@@ -138,4 +139,48 @@ fn regression_is_conditioning() {
         let coefficients = make.invert(&prior).unwrap().arrow.at(&seen).unwrap();
         assert_eq!(coefficients.shift(), ridge.0);
     }
+}
+
+/// A decision tree asks one question after another. As an arrow it is a list of boxes, and
+/// one can ask about all inputs at once.
+#[test]
+fn a_decision_tree_is_a_list_of_regions() {
+    let whole = |v: i64| Rational::from_integer(v.into());
+    let x: Vec<[i64; 2]> = (0..24).map(|i| [i * 7 % 12, i * 5 % 9]).collect();
+    let y: Vec<i64> = x.iter().map(|x| if x[0] > 5 { 3 * x[1] } else { x[0] * x[0] - x[1] }).collect();
+    // halves are where the tree cuts, so ask there as well
+    let ask: Vec<[String; 2]> =
+        (0..24 * 20).map(|i| [format!("{}/2", i % 24), format!("{}/2", i / 24)]).collect();
+    let answer = iprob_train::answer_file(&json!({
+        "id": "diagram", "model": "decision_tree", "params": {"max_depth": 4, "min_leaf": 1},
+        "data": {"x": x, "y": y}, "predict": ask
+    }));
+    assert_eq!(answer["ok"], true, "{answer}");
+
+    fn arrow(tree: &Value, leaves: &mut Vec<Rational>) -> Regions {
+        let number = |v: &Value| Rational::from_str(v.as_str().unwrap()).unwrap();
+        let o = Rational::default();
+        if let Some(leaf) = tree.get("leaf") {
+            leaves.push(number(leaf));
+            return Regions::network(&["a", "b"], &["y"], &[(vec![vec![o.clone(), o]], vec![number(leaf)])]).unwrap();
+        }
+        let mut weights = vec![o.clone(), o];
+        weights[tree["feature"].as_u64().unwrap() as usize] -= Rational::from_integer(1.into());
+        let left = Cut::at_least(&weights, &number(&tree["threshold"]));
+        Regions::split(&left, &arrow(&tree["left"], leaves), &arrow(&tree["right"], leaves)).unwrap()
+    }
+    let mut leaves = vec![];
+    let tree = arrow(&answer["fitted"]["tree"], &mut leaves);
+    assert!(leaves.len() > 8 && tree.rows()[0].len() == leaves.len());
+    for (ask, said) in ask.iter().zip(numbers(&answer["predictions"])) {
+        let ask: Vec<Rational> = ask.iter().map(|v| Rational::from_str(v).unwrap()).collect();
+        assert_eq!(tree.at(0, &ask).unwrap().1, [said]);
+    }
+    let Extreme::Is { value, reached: true, .. } = tree.highest("y", &[]).unwrap() else { panic!() };
+    assert_eq!(Some(&value), leaves.iter().max());
+    // with fewer inputs allowed it can only be lower
+    let limits = Cut::within(&[(whole(0), whole(3)), (whole(0), whole(8))]);
+    let Extreme::Is { value: less, .. } = tree.highest("y", &limits).unwrap() else { panic!() };
+    assert!(less < value);
+    assert_eq!(tree.differ(&tree.simplify().unwrap(), &[]).unwrap(), None);
 }

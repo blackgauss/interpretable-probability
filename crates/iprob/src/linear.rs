@@ -7,11 +7,7 @@ use crate::{rat_int, rat_zero, Rational};
 #[derive(Debug)]
 pub(crate) enum Solution {
     /// The best `x`. The multipliers `m` prove it: `m a <= c` and `m b = c x`.
-    Best {
-        x: Vec<Rational>,
-        #[cfg_attr(not(test), allow(dead_code))]
-        multipliers: Vec<Rational>,
-    },
+    Best { x: Vec<Rational>, multipliers: Vec<Rational> },
     /// There is no such `x`, because `m a <= 0` while `m b > 0`.
     Impossible { multipliers: Vec<Rational> },
 }

@@ -21,6 +21,8 @@
 //! formula instead of a table. [`sketch`] has commutative diagrams, which can be checked
 //! and completed. [`gauss`] does for normal distributions what [`arrow`] does for finite
 //! spaces, and [`mixed`] has arrows with a finite value and numbers at once.
+//! [`regions`] has arrows without chance that cut space into regions, such as decision
+//! trees and small neural networks.
 //!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
@@ -48,6 +50,7 @@ pub mod hidden;
 mod linear;
 pub mod logistic;
 pub mod mixed;
+pub mod regions;
 pub mod sample;
 pub mod sketch;
 
@@ -62,6 +65,7 @@ pub use gauss::{Gauss, GaussComparison, GaussInverse};
 pub use hidden::{HiddenClass, Learned, Meaning};
 pub use logistic::{interaction, Input, Logistic, LogisticFit};
 pub use mixed::{Mixed, Moments, Part};
+pub use regions::{Cut, Extreme, Piece, Reason, Regions};
 pub use sketch::{Filled, Mismatch, Never, Sketch};
 pub use sample::{
     Estimate, Frequency, SampleStats, VectorStats, sample_estimate, sample_frequency,

@@ -5,7 +5,7 @@ and Markov kernels as arrows between them. The mathematics is established; the
 point here is to make it something you can run. Answers are exact and can show
 their working.
 
-- **`iprob`**, the library: spaces and arrows, arrows with normal noise, arrows that mix both, commutative diagrams, hypothesis tests, comparison of
+- **`iprob`**, the library: spaces and arrows, arrows with normal noise, arrows that mix both, small neural networks as lists of regions, commutative diagrams, hypothesis tests, comparison of
   experiments, intervals and tests from counts, causal diagrams, classes of models,
   hidden variables, logistic regression, events, conditioning, best linear predictors, stochastic kernels, martingales,
   stopping times and the Doob decomposition on finite spaces. Exact fractions throughout, plus a fast sampling engine that
@@ -66,8 +66,8 @@ be checked. `cargo run --example better_experiment` shows both kinds.
 
 These work on finite spaces and store whole tables, so they suit small models:
 an arrow may hold at most a million numbers. Of continuous distributions, only the
-normal ones and mixtures of them are here, below, and games are not here yet. Among the trained models, all
-but decision trees have been connected to the picture.
+normal ones and mixtures of them are here, below, and games are not here yet. All
+the trained models have been connected to the picture.
 
 ## Drawings that commute
 
@@ -133,8 +133,33 @@ If two groups have the same noise, `which` is logistic regression: the logarithm
 odds is a straight line in the numbers.
 
 Numbers cannot change the chances of a finite value inside these arrows, so a threshold
-is not one of them. Groups are not learned from cases without labels, and a `Sketch`
+is not one of them; that is what the next ones are for. Groups are not learned from cases without labels, and a `Sketch`
 only takes finite arrows.
+
+## Reading a small neural network
+
+A `Regions` arrow has no chance in it. Flat cuts divide its input into regions, and in
+each region the result is a plain linear formula. Decision trees are of this kind, and so
+are networks of `max(0, x)` units, so `Regions::network` can write down all that a small
+network does. Then there are exact answers about all inputs at once:
+
+| the question | the call | the answer |
+|---|---|---|
+| How high can the output go? | `highest(name, &limits)` | the limit, where it is, and a proof for each region |
+| Can it ever say this? | `can(answer, &limits)` | an input for which it does, or none |
+| Are these two the same? | `differ(&other, &limits)` | an input for which they differ, or none |
+
+`cargo run --example read_a_network` has two networks for a light with two switches. They
+agree on all four settings of the switches, but not in between:
+
+```text
+No. At (1/4, 1/2) the first gives 3/4 and the second 1/4.
+```
+
+Networks have to be written down or trained elsewhere, since there is no training here.
+The number of regions grows fast. On a laptop (Ryzen 9 5900HS), 16 units on 2 inputs give 137
+regions in about 2 seconds, and 8 units on 8 inputs give 256 in about 13. At most 20,000
+are allowed. Noise cannot pass through a cut yet.
 
 ## What would happen if
 
