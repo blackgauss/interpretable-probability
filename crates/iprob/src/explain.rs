@@ -93,26 +93,30 @@ impl Explanation {
             out += &format!("Ruled out: {}.\n", names.join("; "));
         }
         out.push('\n');
-        let mut rows = vec![["outcome", "before", "now", "value", "adds"].map(String::from)];
+        let mut rows = vec![["outcome", "before", "now", "value", "adds"].map(String::from).to_vec()];
         rows.extend(self.terms.iter().map(|t| {
             let numbers = [&t.before, &t.after, &t.value, &t.adds].map(|r| r.to_string());
-            let [before, after, value, adds] = numbers;
-            [name(t.outcome), before, after, value, adds]
+            std::iter::once(name(t.outcome)).chain(numbers).collect()
         }));
-        let width = |k: usize| rows.iter().map(|r| r[k].chars().count()).max().unwrap_or(0);
-        let widths: [usize; 5] = std::array::from_fn(width);
-        for row in &rows {
-            let cells: Vec<String> = row
-                .iter()
-                .zip(widths)
-                .enumerate()
-                .map(|(k, (c, w))| if k == 0 { format!("{c:<w$}") } else { format!("{c:>w$}") })
-                .collect();
-            out += &format!("  {}\n", cells.join("  "));
-        }
+        out += &table(&rows);
         out += &format!("\nAnswer: {}, about {:.4}.\n", self.answer, rat_f64(&self.answer));
         out
     }
+}
+
+/// Rows of equal length in aligned columns, the first to the left.
+pub(crate) fn table(rows: &[Vec<String>]) -> String {
+    let width = |k: usize| rows.iter().map(|r| r[k].chars().count()).max().unwrap_or(0);
+    let mut out = String::new();
+    for row in rows {
+        let cell = |(k, c): (usize, &String)| {
+            let w = width(k);
+            if k == 0 { format!("{c:<w$}") } else { format!("{c:>w$}") }
+        };
+        let cells: Vec<String> = row.iter().enumerate().map(cell).collect();
+        out += &format!("  {}\n", cells.join("  "));
+    }
+    out
 }
 
 #[cfg(test)]

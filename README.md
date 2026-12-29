@@ -1,8 +1,12 @@
 # Interpretable probability
 
-Probability in Rust where the answers are exact and can show their working.
+Probability, statistics and machine learning in one framework, in Rust: spaces,
+and Markov kernels as arrows between them. The mathematics is established; the
+point here is to make it something you can run. Answers are exact and can show
+their working.
 
-- **`iprob`**, the library: events, conditioning, best linear predictors,
+- **`iprob`**, the library: spaces and arrows, hypothesis tests, comparison of
+  experiments, events, conditioning, best linear predictors,
   stochastic kernels, martingales, stopping times and the Doob decomposition on
   finite spaces. Exact fractions throughout, plus a fast sampling engine that
   reports its own error.
@@ -40,6 +44,30 @@ println!("{}", why.describe(|i| format!("rolled {}", i + 1)));
 
 `cargo run --example monty_hall` is another. So far only conditional
 probabilities and means explain themselves; the models' predictions do not yet.
+
+## One picture
+
+A distribution is an arrow from the one-point space, a function is an arrow
+without randomness, and a statistical model is an arrow from parameters to data.
+Arrows run one after another (`then`), side by side (`beside`), and backwards
+given a prior (`invert`, which is Bayes' rule). The rest is built from those:
+
+| | in this library | what comes back |
+|---|---|---|
+| Bayesian inference | `model.invert(&prior)` | the posterior, for every possible observation |
+| Conditional expectation | the inverse of a function, averaged over | the projection of a variable |
+| Naive Bayes | copy the label, one likelihood per copy, invert | exactly what `iprob-train` predicts |
+| Hypothesis test | `most_powerful_test(&experiment, &level)` | the test, as an arrow from data to decisions |
+| Sufficient statistic | `sufficient(&model, &statistic)` | how to rebuild the data from it, or a decision it spoils |
+| Better experiment | `compare(&first, &second)` | how to imitate the second, or a decision in which it wins |
+
+The last two never answer with a bare yes or no: the result is a proof that can
+be checked. `cargo run --example better_experiment` shows both kinds.
+
+These work on finite spaces and store whole tables, so they suit small models:
+an arrow may hold at most a million numbers. Continuous distributions,
+interventions (for causal questions) and games are not here yet, and only naive
+Bayes among the trained models has been connected to the picture.
 
 ## Using it
 

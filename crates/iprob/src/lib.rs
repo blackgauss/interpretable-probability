@@ -11,6 +11,11 @@
 //! * the **sampling** engine in [`sample`] is seeded and multi-threaded, and
 //!   reports each estimate **with its standard error**.
 //!
+//! [`arrow`] puts this in one picture: spaces, and Markov kernels as arrows
+//! between them, which compose, run side by side and invert. [`decide`] builds
+//! hypothesis tests, sufficient statistics and the comparison of experiments out
+//! of those arrows.
+//!
 //! [`explain()`] gives a conditional probability or mean together with every step
 //! that led to it.
 //!
@@ -25,10 +30,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod arrow;
 pub mod case;
+pub mod decide;
 pub mod explain;
 pub mod sample;
 
+pub use arrow::{Arrow, Inverse, Space};
+pub use decide::{compare, most_powerful_test, sufficient, value, Comparison};
 pub use case::{answer_case, answer_file, Answer};
 pub use explain::{explain, Explanation, Term};
 pub use sample::{
@@ -401,8 +410,8 @@ impl Measure {
     }
 }
 
-/// The distribution of a random variable: the measure pushed forward along `f`
-///. Entry `k` is the mass of `{f = k}`.
+/// The distribution of a random variable: the measure pushed forward along `f`.
+/// Entry `k` is the mass of `{f = k}`.
 pub fn pushforward(mu: &Measure, f: &[usize]) -> Vec<Rational> {
     let values = f.iter().max().map(|&m| m + 1).unwrap_or(0);
     let mut out = vec![rat_zero(); values];
@@ -414,8 +423,8 @@ pub fn pushforward(mu: &Measure, f: &[usize]) -> Vec<Rational> {
     out
 }
 
-/// The mean vector and the covariance matrix of a vector of random variables
-///. `xs[a]` is variable `a` over the atoms.
+/// The mean vector and the covariance matrix of a vector of random variables.
+/// `xs[a]` is variable `a` over the atoms.
 pub fn moments(mu: &Measure, xs: &[Vec<Rational>]) -> Result<(Vec<Rational>, Vec<Vec<Rational>>)> {
     let n = mu.n();
     for (a, x) in xs.iter().enumerate() {
@@ -459,8 +468,8 @@ pub fn covariance(mu: &Measure, xs: &[Vec<Rational>]) -> Result<Vec<Vec<Rational
 // ------------------------------------------------------- conditioning
 
 /// E[f | G]: the conditional expectation as the orthogonal projection of `f`
-/// onto the G-measurable functions — a vector constant on each atom of `G`
-///. An atom of zero mass gets 0.
+/// onto the G-measurable functions — a vector constant on each atom of `G`.
+/// An atom of zero mass gets 0.
 pub fn conditional_expectation(
     mu: &Measure,
     f: &[Rational],
@@ -686,8 +695,8 @@ impl Error {
 
 // ------------------------------------------------------------- kernels
 
-/// A stochastic kernel: a matrix with non-negative entries whose rows sum to 1
-///. The Kleisli composite is the matrix product.
+/// A stochastic kernel: a matrix with non-negative entries whose rows sum
+/// to 1. The Kleisli composite is the matrix product.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kernel {
     rows: Vec<Vec<Rational>>,
