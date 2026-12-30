@@ -167,12 +167,13 @@ and Mullee, "Confounding and Simpson's paradox" (BMJ, 1994).
 | [Numbers and networks](docs/numbers.md) | regression and Kalman filters in fractions, groups with normal noise, and small neural networks read and trained |
 | [On an ordinary computer](docs/performance.md) | times and memory on a laptop |
 
-There are 35 programs in [crates/iprob/examples](crates/iprob/examples), and the pages say what each
+There are 37 programs in [crates/iprob/examples](crates/iprob/examples), and the pages say what each
 one shows. Run one with `cargo run --release --example` and its name.
 
-There are two crates. **`iprob`** is all of the above, and a fast sampling engine that reports its
+There are three crates. **`iprob`** is all of the above, and a fast sampling engine that reports its
 own error. **`iprob-train`** trains linear regression, ridge, naive Bayes, Markov chains and decision trees in exact fractions, so that the same request
-always gives the same bytes. Each also has a program that reads JSON:
+always gives the same bytes. **`iprob-symmetry`** finds which points of a small graph or table can change places,
+checks every such exchange, and joins the points that are the same. The first two also have a program that reads JSON:
 
 ```sh
 cargo run --release -p iprob -- case.json

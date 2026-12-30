@@ -3,7 +3,8 @@
 `oracle.rs` works out the answers again, mostly by trying everything, and compares. `bench.rs` runs
 the cases and measures them. `summarize.py` turns a run into tables and decisions.
 
-This page is about the code, a pilot of 251 cases, and the full run of 1,107 cases. The full run was
+This page is about the code, a pilot of 251 cases, the full run of 1,107 cases, and a [later trial](#after-the-full-run) of 707
+cases. The full run was
 checked in two ways: by `verify`, and by a separate program in Python that was written from the plan and
 shares only the files with the code. **It found no wrong number.** What it found instead is about what
 the numbers mean, and that is under "The strongest counterexamples".
@@ -151,8 +152,8 @@ tree was found:
 | chain 16 / 65,536 | 0.0004 | 0.3787 | 0.3787 | 0 | 0 |
 
 So the win on `shuffled` shows that looking for a tree helps. It does not show that symmetry is what helps. The rival was
-thought of after the results were known, and it was tried on the same seeds and the same test rows. It is no part of the run and
-decides nothing. It has to be compared on new seeds before the proposal by profiles is recommended for anything.
+thought of after the results were known, and in this table it was tried on the same seeds and the same test rows. The [later trial](#after-the-full-run)
+has it with new seeds, with the same outcome.
 
 **2. An exact symmetry that the profiles do not see.** In `biased` the two sides of each node can change places without changing
 the answer, as in `shuffled`. But the inputs are not equally often on, so their profiles differ. Even with exact profiles,
@@ -189,8 +190,36 @@ answer, and it does so on 16 of 20 data sets that nobody designed.
   most graphs of up to 32 points. The package needed less than 2 ms for every graph. It is clearly better on long rings (0.6
   against 100 ms for two rings with 128 points together), and where every point has three neighbours by chance. There the
   plain search did not end within 3 million steps with 64 points. The plain search is no other library.
+  A better plain search ends on these graphs too, see [below](#after-the-full-run).
 - Graphs in `bench/solver` have at most 128 points. Nothing is known here about larger or harder ones.
 - The machine was busy during the whole run. Differences in time that are small should not be used.
+
+## After the full run
+
+A second review, with programs that are not in this repository, tried to break the parts and the claims.
+
+- **It found no wrong answer.** It compared 225,350 random graphs of up to 7 points with all permutations, and 9,661 graphs of 8 to
+  16 points with a full count. It left out 209 graphs with more than 3,000 symmetries. Of 450,700 searches with a limit 373,505 were stopped, and none
+  claimed too much. 238,019 keys of nested exchanges and 244,203 keys of block counts were exactly the orbits of rows.
+- **It found claims that were too strong and baselines that were too weak.** They could not be answered from the full run, so `later.rs` was added. It
+  has new seeds, 1500 to 1519. What was expected was written, and all files were hashed, before one of them was run. The code was tried
+  before that on the seeds 400 to 419 and 1400 to 1419, so the outcome was no surprise.
+
+| what the review said | what was done |
+|---|---|
+| a tree can be found without asking about symmetry | `later/trees`, `no symmetry` |
+| the proposal fails on `biased` and `xor_first` for reasons that can be repaired, and depends on which value is called "on" | `later/trees`, `up to a factor`, `layer by layer` and the task `negated` |
+| the decision tree was held back by 12 levels | `later/trees`, `deeper tree`. The full run stays as it is |
+| most of the time on four bits is spent on exact fractions | `later/search` |
+| the plain search for symmetries is weak on graphs with three neighbours, and it was timed once while the package was timed up to five times | `later/solver`, with a better search and one clock for all |
+| `search_speed` could hardly pass, as the effect is smaller than the noise | said in the report. The criterion and its verdict stay |
+| the solver has no part in the smaller searches or in the learners | said in the report |
+| gains that only just clear zero are no gains | said in the report |
+| on `masked` the search for gates gets stuck with the true tree too. With 7, 31 and 127 random starts it ends below 0.01 bits in 2, 3 and 8 of 20 seeds | said in the report. More starts were not added |
+
+The full run was then repeated with the final files. All 1,107 records are the same but for time and memory. `verify` was run on it and on the
+later trial. All 1,107 and all 707 cases came out the same, and the 137 and 27 certificates hold. The answers of 897 cases of the full run were worked out in
+another way, and none of the later trial. The first run is kept as `evidence/run`, and its manifest names the files as they were then.
 
 ## What is assumed
 
@@ -210,6 +239,8 @@ answer, and it does so on 16 of 20 data sets that nobody designed.
   only run again with the same program. So were the counts that the `oracle` cases give of their own work.
 - The compiler. Its answers were compared with the program row by row, also for the 20 rows with 32 inputs. For all rows of 32
   inputs at once it refuses, as the table would be too large, and the record says so.
+- The later trial has no second calculation of its own. In four cells that had been tried before, its ways to propose a tree gave the same
+  number of trees as the separate programs that they come from.
 - `verify` runs the same program again. That shows that a case comes out the same, and not that it is right.
 - The memory limit is one of address space, 512 MiB for each process. A case that reaches it is
   recorded as failed.
