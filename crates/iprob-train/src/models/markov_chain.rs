@@ -3,7 +3,7 @@ use num_integer::Integer;
 use serde_json::json;
 
 use crate::{
-    rat_usize, rationals_matrix_value, rationals_value, Data, Error, FitInput, MetricKind,
+    argmax, rat_usize, rationals_matrix_value, rationals_value, Data, Error, FitInput, MetricKind,
     ModelFit, Params, Predict, Result,
 };
 
@@ -266,20 +266,17 @@ impl Model for MarkovChain {
             .map(|prediction| prediction.ok_or_else(|| Error::malformed("missing prediction")))
             .collect::<Result<Vec<_>>>()?;
 
-        // One 1-step distribution per transition, indexed by source state.
-        // The shared metric takes the argmax (first largest, i.e. smallest
-        // state on a tie) as the guess for the next state.
-        let evaluation: Vec<Vec<crate::Prediction>> = sequences
+        // Scoring only needs the most likely next state (the smallest on a tie), and that is
+        // the same each time a state is left. A copy of its row for every transition would
+        // take most of the time and memory.
+        let next: Vec<usize> = fitted
+            .transition
             .iter()
-            .map(|sequence| {
-                sequence
-                    .windows(2)
-                    .map(|pair| {
-                        crate::Prediction::Distribution(fitted.transition[pair[0]].clone())
-                    })
-                    .collect()
-            })
-            .collect();
+            .map(|row| argmax(row).ok_or_else(|| Error::malformed("Markov distribution is empty")))
+            .collect::<Result<_>>()?;
+        let guess = |pair: &[usize]| crate::Prediction::Class { class: next[pair[0]], posterior: vec![] };
+        let evaluation: Vec<Vec<crate::Prediction>> =
+            sequences.iter().map(|sequence| sequence.windows(2).map(guess).collect()).collect();
 
         Ok(ModelFit {
             fitted: json!({

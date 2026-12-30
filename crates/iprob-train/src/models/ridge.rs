@@ -1,7 +1,7 @@
 use num_bigint::BigInt;
 use serde_json::{json, Value};
 
-use crate::exact::{common_denominator, scaled, solve};
+use crate::exact::{common_denominator, scaled, solve, Line};
 use crate::{
     rational_value, rationals_value, Data, Error, FitInput, MetricKind, ModelFit,
     Params, Predict, Rational, Result,
@@ -329,22 +329,14 @@ impl Model for Ridge {
         let Predict::Rows(predict_rows) = predict else {
             return Err(Error::malformed("ridge requires row predictions"));
         };
-        let line = |row: &[Rational]| {
-            fitted.intercept.clone()
-                + fitted
-                    .coefficients
-                    .iter()
-                    .zip(row.iter())
-                    .map(|(coefficient, value)| coefficient * value)
-                    .sum::<Rational>()
-        };
+        let line = Line::new(&fitted.intercept, &fitted.coefficients);
         let evaluation = x
             .iter()
-            .map(|row| vec![crate::Prediction::Number(line(row))])
+            .map(|row| vec![crate::Prediction::Number(line.at(row))])
             .collect();
         let predictions = predict_rows
             .iter()
-            .map(|row| crate::Prediction::Number(line(row)))
+            .map(|row| crate::Prediction::Number(line.at(row)))
             .collect();
         Ok(ModelFit {
             fitted: json!({

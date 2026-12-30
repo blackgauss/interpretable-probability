@@ -1,4 +1,5 @@
 use iprob::{conditional_expectation, AtomSpace, Measure, Rational};
+use num_bigint::BigInt;
 use num_integer::Integer;
 use serde_json::{json, Value};
 
@@ -67,11 +68,10 @@ fn checked_rows(data: &Data) -> Result<(&[Vec<Rational>], &[Rational])> {
 /// never depends on this bound.
 ///
 /// The gain of a split is `D^2 / (n * left * right)` with
-/// `D = n * left_sum - left * total_sum` (see [`grow_int`]), so comparing
-/// two gains needs `D^2 * (other_left * other_right)`. With
-/// `M = max |scaled value|`, `|D| <= 2 * n^2 * M` and the other factor is at
-/// most `n^2`, so the product is at most `4 * n^6 * M^2`; requiring that to
-/// fit in `i128` (with margin) makes every comparison in `grow_int` safe.
+/// `D = n * left_sum - left * total_sum` (see [`grow_int`]). With
+/// `M = max |scaled value|`, `|D| <= 2 * n^2 * M`, and that has to fit in
+/// `i128` (with margin). Comparing two gains needs longer products, which
+/// [`larger`] takes care of.
 fn scaled_data(x: &[Vec<Rational>], y: &[Rational]) -> Option<(Vec<Vec<i128>>, Vec<i128>, i128)> {
     // Numerator and denominator of each reduced value, as `i128`s.
     let mut parts: Vec<Vec<(i128, i128)>> = Vec::with_capacity(x.len());
@@ -130,20 +130,19 @@ fn scaled_data(x: &[Vec<Rational>], y: &[Rational]) -> Option<(Vec<Vec<i128>>, V
     for part in &y_parts {
         ys.push(scale_value(part)?);
     }
-    // The gain-comparison bound derived above.
+    // The bound on `D` derived above, with a factor of 2 to spare.
     let n = x.len() as i128;
-    let mut n6: i128 = 1;
-    for _ in 0..6 {
-        n6 = n6.checked_mul(n)?;
-    }
-    let bound = n6
-        .checked_mul(max_scaled)?
-        .checked_mul(max_scaled)?
-        .checked_mul(4)?;
-    if bound > i128::MAX / 2 {
-        return None;
-    }
+    n.checked_mul(n)?.checked_mul(max_scaled)?.checked_mul(4)?;
     Some((xs, ys, scale))
+}
+
+/// Whether `a^2 * b > c^2 * d`. Only if that is too long for `i128` does it take longer numbers.
+fn larger(a: i128, b: usize, c: i128, d: usize) -> bool {
+    let short = |x: i128, y: usize| x.checked_mul(x)?.checked_mul(y as i128);
+    match (short(a, b), short(c, d)) {
+        (Some(left), Some(right)) => left > right,
+        _ => BigInt::from(a) * a * b > BigInt::from(c) * c * d,
+    }
 }
 
 struct BestIntSplit {
@@ -208,8 +207,7 @@ fn grow_int(
                     let replace = match &best {
                         None => true,
                         Some(current) => {
-                            d * d * (current.left_len * current.right_len) as i128
-                                > current.d * current.d * (end * (order.len() - end)) as i128
+                            larger(d, current.left_len * current.right_len, current.d, end * (order.len() - end))
                         }
                     };
                     if replace {
@@ -531,6 +529,22 @@ mod tests {
         x.iter()
             .map(|row| fitted.root.prediction(row).unwrap().clone())
             .collect()
+    }
+
+    /// Large targets need comparisons beyond `i128`, but not another tree.
+    #[test]
+    fn the_size_of_the_targets_does_not_change_the_tree() {
+        let number = |k: usize, by: usize| rat_int((k * by % 101) as i64);
+        let x: Vec<Vec<Rational>> = (0..200).map(|k| vec![number(k, 37), number(k, 59), number(k, 83)]).collect();
+        let y: Vec<Rational> = (0..200).map(|k| number(k * k, 13) - rat_int(50)).collect();
+        let large = rat_int(1_000_000_000_000_000_003);
+        let times: Vec<Rational> = y.iter().map(|y| y * &large).collect();
+        assert!(scaled_data(&x, &times).is_some());
+        assert!(larger(i128::MAX, 2, i128::MAX, 1) && !larger(i128::MAX, 1, -i128::MAX, 1) && larger(-3, 1, 2, 2));
+        let small = predictions(&fit_tree(x.clone(), y, 6, 2), &x);
+        let found = predictions(&fit_tree(x.clone(), times, 6, 2), &x);
+        assert!(small.iter().any(|p| *p != small[0]));
+        assert!(small.iter().zip(&found).all(|(s, f)| s * &large == *f));
     }
 
     #[test]

@@ -128,30 +128,42 @@ struct Step {
     inner: usize,
 }
 
-impl Plan {
-    fn load(&self, arrows: &Tables, case: &[usize]) -> Vec<Vec<f64>> {
-        let cut = |l: &Load| {
-            let start = l.start(case);
-            l.cells.iter().map(|c| arrows[l.arrow][start + c]).collect()
-        };
-        self.loads.iter().map(cut).collect()
-    }
+/// Room for the numbers on the way, kept from one case to the next.
+#[derive(Default)]
+struct Room {
+    tables: Tables,
+    slopes: Tables,
+    product: Vec<f64>,
+    scales: Vec<f64>,
+    before: Vec<f64>,
+}
 
+impl Plan {
     /// The logarithm of the chance of a case. If `counts` is given, add how often each
     /// entry of each arrow is expected to have been used in it.
     ///
     /// The expected use of an entry is its value times the slope of the logarithm in
     /// it, so one pass back through the steps finds them all.
-    fn run(&self, arrows: &Tables, case: &[usize], counts: Option<(&mut Tables, f64)>) -> f64 {
-        let mut tables = self.load(arrows, case);
+    fn run(&self, arrows: &Tables, case: &[usize], counts: Option<(&mut Tables, f64)>, room: &mut Room) -> f64 {
+        let Room { tables, slopes, product, scales, before } = room;
+        tables.resize_with(self.loads.len() + self.steps.len(), Vec::new);
+        for (table, load) in tables.iter_mut().zip(&self.loads) {
+            let from = &arrows[load.arrow][load.start(case)..];
+            table.clear();
+            table.extend(load.cells.iter().map(|&c| from[c]));
+        }
         let mut log = 0.0;
-        let mut scales = vec![];
-        for step in &self.steps {
-            let mut out = vec![1.0; step.maps[0].len()];
+        scales.clear();
+        for (k, step) in self.steps.iter().enumerate() {
+            product.clear();
+            product.resize(step.maps[0].len(), 1.0);
             for (&t, map) in step.inputs.iter().zip(&step.maps) {
-                out.iter_mut().zip(map).for_each(|(o, &i)| *o *= tables[t][i]);
+                let table = &tables[t];
+                product.iter_mut().zip(map).for_each(|(o, &i)| *o *= table[i]);
             }
-            let mut out: Vec<f64> = out.chunks(step.inner).map(|c| c.iter().sum()).collect();
+            let out = &mut tables[self.loads.len() + k];
+            out.clear();
+            out.extend(product.chunks(step.inner).map(|c| c.iter().sum::<f64>()));
             // keep the numbers near 1, or a long sequence would vanish
             let scale = out.iter().copied().fold(0.0, f64::max);
             if scale == 0.0 {
@@ -160,17 +172,21 @@ impl Plan {
             out.iter_mut().for_each(|o| *o /= scale);
             log += scale.ln();
             scales.push(scale);
-            tables.push(out);
         }
         log += self.ends.iter().map(|&t| tables[t][0].ln()).sum::<f64>();
         let Some((counts, weight)) = counts.filter(|_| log > f64::NEG_INFINITY) else { return log };
 
-        let mut slopes: Vec<Vec<f64>> = tables.iter().map(|t| vec![0.0; t.len()]).collect();
+        slopes.resize_with(tables.len(), Vec::new);
+        for (slope, table) in slopes.iter_mut().zip(tables.iter()) {
+            slope.clear();
+            slope.resize(table.len(), 0.0);
+        }
         self.ends.iter().for_each(|&t| slopes[t][0] = 1.0 / tables[t][0]);
         for (k, step) in self.steps.iter().enumerate().rev() {
             let out = std::mem::take(&mut slopes[self.loads.len() + k]);
             let n = step.inputs.len();
-            let mut before = vec![1.0; n + 1];
+            before.clear();
+            before.resize(n + 1, 1.0);
             for cell in 0..step.maps[0].len() {
                 let value = |j: usize| tables[step.inputs[j]][step.maps[j][cell]];
                 (0..n).for_each(|j| before[j + 1] = before[j] * value(j));
@@ -180,8 +196,9 @@ impl Plan {
                     after *= value(j);
                 }
             }
+            slopes[self.loads.len() + k] = out;
         }
-        for ((load, table), slope) in self.loads.iter().zip(&tables).zip(&slopes) {
+        for ((load, table), slope) in self.loads.iter().zip(tables.iter()).zip(slopes.iter()) {
             let start = load.start(case);
             for ((c, t), s) in load.cells.iter().zip(table).zip(slope) {
                 counts[load.arrow][start + c] += weight * t * s;
@@ -345,8 +362,8 @@ impl HiddenClass {
     fn expect(&self, arrows: &Tables, cases: &Cases) -> (f64, Tables) {
         let empty = || arrows.iter().map(|a| vec![0.0; a.len()]).collect::<Tables>();
         let part = |part: &[(Vec<usize>, f64)]| {
-            let mut counts = empty();
-            let log = part.iter().map(|(c, n)| n * cases.plans[&c.len()].run(arrows, c, Some((&mut counts, *n)))).sum();
+            let (mut counts, mut room) = (empty(), Room::default());
+            let log = part.iter().map(|(c, n)| n * cases.plans[&c.len()].run(arrows, c, Some((&mut counts, *n)), &mut room)).sum();
             (log, counts)
         };
         let size = cases.different.len().div_ceil(64).max(16);
@@ -360,8 +377,8 @@ impl HiddenClass {
     }
 
     fn average(&self, arrows: &Tables, cases: &Cases) -> f64 {
-        let one = |(c, n): &(Vec<usize>, f64)| n * cases.plans[&c.len()].run(arrows, c, None);
-        cases.different.par_iter().map(one).collect::<Vec<f64>>().iter().sum::<f64>() / cases.total
+        let one = |room: &mut Room, (c, n): &(Vec<usize>, f64)| n * cases.plans[&c.len()].run(arrows, c, None, room);
+        cases.different.par_iter().map_init(Room::default, one).collect::<Vec<f64>>().iter().sum::<f64>() / cases.total
     }
 
     /// The arrows of a model of this class, as decimals.
@@ -795,8 +812,8 @@ mod tests {
             let arrows = class.arrows(&model).unwrap();
             let mut counts: Tables = arrows.iter().map(|a| vec![0.0; a.len()]).collect();
             let plan = class.plan(length).unwrap();
-            let log = plan.run(&arrows, &case, Some((&mut counts, 1.0)));
-            assert_eq!(log, plan.run(&arrows, &case, None));
+            let log = plan.run(&arrows, &case, Some((&mut counts, 1.0)), &mut Room::default());
+            assert_eq!(log, plan.run(&arrows, &case, None, &mut Room::default()));
 
             let known: Vec<(String, String)> =
                 case.iter().zip(&seen).map(|(x, n)| (n.clone(), x.to_string())).collect();

@@ -3,7 +3,7 @@ use num_bigint::BigInt;
 use num_integer::Integer;
 use serde_json::json;
 
-use crate::exact::{common_denominator, scaled, solve};
+use crate::exact::{common_denominator, scaled, solve, Line};
 use crate::{
     rat_usize, rational_value, rationals_value, Data, Error, FitInput, MetricKind, ModelFit,
     Params, Predict, Rational, Result,
@@ -106,79 +106,14 @@ impl Model for LinearRegression {
                 "linear_regression requires row predictions",
             ));
         };
-        let slow_line = |row: &[crate::Rational]| {
-            fitted.alpha.clone()
-                + fitted
-                    .beta
-                    .iter()
-                    .zip(row)
-                    .map(|(coefficient, value)| coefficient * value)
-                    .sum::<crate::Rational>()
-        };
-        // Put every coefficient over one common denominator `D` once, so a
-        // prediction is `alpha + (sum p_j * a_j) / (D * L)`, where `a_j` is
-        // the row entry over the row's own denominator `L`.  That is one
-        // integer dot product per row instead of one rational product and
-        // addition (each with a gcd reduction on ~1000-bit numbers) per
-        // coefficient.  A row whose denominator lcm exceeds 512 bits, or a
-        // coefficient denominator past 8192 bits, uses the slow line.
-        let fast = if fitted.beta.is_empty() {
-            None
-        } else {
-            let mut common = fitted.beta[0].denom().clone();
-            let mut usable = true;
-            for coefficient in &fitted.beta[1..] {
-                common = common.lcm(coefficient.denom());
-                if common.bits() > 8192 {
-                    usable = false;
-                    break;
-                }
-            }
-            if usable {
-                let scaled_beta: Vec<_> = fitted
-                    .beta
-                    .iter()
-                    .map(|coefficient| {
-                        scaled(coefficient, &common)
-                    })
-                    .collect();
-                Some((common, scaled_beta))
-            } else {
-                None
-            }
-        };
-        let fast_line = |row: &[crate::Rational]| -> Option<crate::Rational> {
-            let (common, scaled_beta) = fast.as_ref()?;
-            if row.is_empty() {
-                return Some(fitted.alpha.clone());
-            }
-            if row.len() != scaled_beta.len() {
-                return None;
-            }
-            let mut row_common = row[0].denom().clone();
-            for value in &row[1..] {
-                row_common = row_common.lcm(value.denom());
-                if row_common.bits() > 512 {
-                    return None;
-                }
-            }
-            let mut dot = BigInt::ZERO;
-            for (coefficient, value) in scaled_beta.iter().zip(row) {
-                dot += coefficient * scaled(value, &row_common);
-            }
-            Some(
-                fitted.alpha.clone()
-                    + crate::Rational::new(dot, common.clone() * &row_common),
-            )
-        };
-        let line = |row: &[crate::Rational]| fast_line(row).unwrap_or_else(|| slow_line(row));
+        let line = Line::new(&fitted.alpha, &fitted.beta);
         let evaluation = x
             .iter()
-            .map(|row| vec![crate::Prediction::Number(line(row))])
+            .map(|row| vec![crate::Prediction::Number(line.at(row))])
             .collect();
         let predictions = predict_rows
             .iter()
-            .map(|row| crate::Prediction::Number(line(row)))
+            .map(|row| crate::Prediction::Number(line.at(row)))
             .collect();
         Ok(ModelFit {
             fitted: json!({

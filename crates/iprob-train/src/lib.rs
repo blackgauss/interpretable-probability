@@ -215,7 +215,8 @@ impl MetricKind {
 pub enum Prediction {
     /// A regression value.
     Number(Rational),
-    /// A naive Bayes class and its complete posterior.
+    /// A naive Bayes class and its complete posterior. A Markov chain also uses it for the
+    /// most likely next state when it is scored, and then leaves the posterior empty.
     Class {
         /// The selected class, with ties resolved by the model/shared argmax.
         class: usize,
@@ -882,11 +883,15 @@ pub fn mse(predicted: &[Rational], actual: &[Rational]) -> Option<Rational> {
     if predicted.is_empty() || predicted.len() != actual.len() {
         return None;
     }
-    let mut total = rat_zero();
-    for (prediction, actual) in predicted.iter().zip(actual) {
-        let residual = prediction - actual;
-        total += residual.clone() * residual;
-    }
+    let one_by_one = || {
+        let mut total = rat_zero();
+        for (prediction, actual) in predicted.iter().zip(actual) {
+            let residual = prediction - actual;
+            total += residual.clone() * residual;
+        }
+        total
+    };
+    let total = exact::squared_differences(predicted, actual).unwrap_or_else(one_by_one);
     Some(total / rat_usize(predicted.len()))
 }
 
@@ -981,13 +986,16 @@ fn transition_metric(
             ));
         }
         for (position, prediction) in predictions.iter().enumerate() {
-            let Prediction::Distribution(distribution) = prediction else {
-                return Err(Error::malformed(
-                    "Markov evaluation returned the wrong shape",
-                ));
+            let guess = match prediction {
+                Prediction::Class { class, .. } => *class,
+                Prediction::Distribution(distribution) => argmax(distribution)
+                    .ok_or_else(|| Error::malformed("Markov distribution is empty"))?,
+                Prediction::Number(_) => {
+                    return Err(Error::malformed(
+                        "Markov evaluation returned the wrong shape",
+                    ))
+                }
             };
-            let guess = argmax(distribution)
-                .ok_or_else(|| Error::malformed("Markov distribution is empty"))?;
             predicted.push(guess);
             actual.push(sequence[position + 1]);
         }

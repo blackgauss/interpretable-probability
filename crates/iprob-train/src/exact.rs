@@ -6,18 +6,67 @@ use num_integer::Integer;
 
 /// The least common multiple of the denominators of some values, 1 if there are none.
 pub(crate) fn common_denominator<'a>(values: impl IntoIterator<Item = &'a Rational>) -> BigInt {
-    values.into_iter().fold(BigInt::from(1), |common, value| {
-        if (&common % value.denom()) == BigInt::ZERO {
-            common // as nearly always, and faster than a gcd
-        } else {
-            common.lcm(value.denom())
+    short_denominator(values, u64::MAX).expect("there is no limit")
+}
+
+/// The same, but `None` if it is longer than `most_bits`.
+fn short_denominator<'a>(values: impl IntoIterator<Item = &'a Rational>, most_bits: u64) -> Option<BigInt> {
+    let mut common = BigInt::from(1);
+    for value in values {
+        // It nearly always fits already, and to see that is faster than a gcd.
+        if (&common % value.denom()) != BigInt::ZERO {
+            common = common.lcm(value.denom());
+            if common.bits() > most_bits {
+                return None;
+            }
         }
-    })
+    }
+    Some(common)
 }
 
 /// `value` times `scale`, which is a multiple of its denominator.
 pub(crate) fn scaled(value: &Rational, scale: &BigInt) -> BigInt {
     value.numer() * (scale / value.denom())
+}
+
+/// `start + slopes · row`. Adding fractions means reducing each sum, so this adds whole
+/// numbers over one denominator and reduces once, unless the denominators are too long.
+pub(crate) struct Line<'a> {
+    start: &'a Rational,
+    slopes: &'a [Rational],
+    /// The slopes times their common denominator, and that denominator.
+    whole: Option<(Vec<BigInt>, BigInt)>,
+}
+
+impl<'a> Line<'a> {
+    pub(crate) fn new(start: &'a Rational, slopes: &'a [Rational]) -> Self {
+        let whole = short_denominator(slopes, 8192)
+            .map(|under| (slopes.iter().map(|slope| scaled(slope, &under)).collect(), under));
+        Self { start, slopes, whole }
+    }
+
+    pub(crate) fn at(&self, row: &[Rational]) -> Rational {
+        let whole = self.whole.as_ref().zip(short_denominator(row, 512));
+        let rise = match whole {
+            Some(((slopes, under), own)) => {
+                let sum: BigInt = slopes.iter().zip(row).map(|(slope, value)| slope * scaled(value, &own)).sum();
+                Rational::new(sum, under * own)
+            }
+            None => self.slopes.iter().zip(row).map(|(slope, value)| slope * value).sum(),
+        };
+        self.start + rise
+    }
+}
+
+/// The sum of the squared differences, in whole numbers. `None` if the denominators are too long.
+pub(crate) fn squared_differences(a: &[Rational], b: &[Rational]) -> Option<Rational> {
+    let under = short_denominator(a, 8192)?.lcm(&short_denominator(b, 8192)?);
+    let square = |(a, b): (&Rational, &Rational)| {
+        let difference = scaled(a, &under) - scaled(b, &under);
+        &difference * &difference
+    };
+    let sum: BigInt = a.iter().zip(b).map(square).sum();
+    Some(Rational::new(sum, &under * &under))
 }
 
 /// Solve a square system of whole numbers. Each row holds one equation, with its right-hand
@@ -84,6 +133,22 @@ mod tests {
 
     fn some(v: &[i64]) -> Option<Vec<Rational>> {
         Some(v.iter().map(|&x| iprob::rat_int(x)).collect())
+    }
+
+    #[test]
+    fn lines_and_squares_are_the_plain_sums() {
+        let g = &mut rand_chacha::ChaCha8Rng::seed_from_u64(3);
+        // short denominators, long ones, and ones that are too long together
+        for (trial, bits) in [3, 40, 700, 9000].into_iter().cycle().take(120).enumerate() {
+            let mut some = |n: usize| -> Vec<Rational> {
+                (0..n).map(|_| Rational::new(g.random_range(-50..50).into(), (BigInt::from(g.random_range(1..9)) << g.random_range(0..bits)) + 1)).collect()
+            };
+            let (start, slopes, row, other) = (some(1), some(trial % 7), some(trial % 7), some(trial % 7));
+            let line = &start[0] + slopes.iter().zip(&row).map(|(a, b)| a * b).sum::<Rational>();
+            assert_eq!(Line::new(&start[0], &slopes).at(&row), line);
+            let squares: Rational = row.iter().zip(&other).map(|(a, b)| (a - b) * (a - b)).sum();
+            assert!(squared_differences(&row, &other).is_none_or(|found| found == squares));
+        }
     }
 
     #[test]
