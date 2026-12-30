@@ -117,6 +117,9 @@ pub use sample::{
     sample_mass, sample_stats, sample_vector_stats,
 };
 
+use eliminate::over_one_denominator;
+use num_bigint::{BigInt, Sign};
+use std::cell::OnceCell;
 use std::str::FromStr;
 use std::fmt;
 
@@ -810,20 +813,51 @@ impl Kernel {
                 want: self.n_cols(),
             });
         }
-        let n = self.n_rows();
-        let m = other.n_cols();
-        let rows = (0..n)
-            .map(|i| {
-                (0..m)
-                    .map(|j| {
-                        (0..other.n_rows())
-                            .map(|t| &self.rows[i][t] * &other.rows[t][j])
-                            .sum::<Rational>()
-                    })
-                    .collect()
-            })
-            .collect();
-        Ok(Kernel { rows })
+        // Past this, unrelated denominators can cost more together than the sums do.
+        const MOST_BITS: u64 = 8192;
+        let (between, width) = (other.n_rows(), other.n_cols());
+        let some = |v: &BigInt| v.sign() != Sign::NoSign;
+        // The rows of `other` in whole numbers, each made when it is first needed.
+        let whole: Vec<OnceCell<_>> = vec![OnceCell::new(); between];
+        let row = |row: &Vec<Rational>| -> Vec<Rational> {
+            let steps: Vec<(usize, &Rational)> = row[..between].iter().enumerate().filter(|(_, p)| some(p.numer())).collect();
+            // Adding fractions means reducing each sum. Whole numbers are reduced once, at the end.
+            let in_whole_numbers = || {
+                let next: Vec<&(Vec<BigInt>, BigInt)> = steps
+                    .iter()
+                    .map(|&(t, _)| whole[t].get_or_init(|| over_one_denominator(&other.rows[t][..width], MOST_BITS)).as_ref())
+                    .collect::<Option<_>>()?;
+                let shares: Vec<Rational> =
+                    steps.iter().zip(&next).map(|((_, p), (_, under))| Rational::new(p.numer().clone(), p.denom() * under)).collect();
+                let (shares, under) = over_one_denominator(&shares, MOST_BITS)?;
+                let mut totals = vec![BigInt::default(); width];
+                for (share, (values, _)) in shares.iter().zip(next) {
+                    for (total, v) in totals.iter_mut().zip(values).filter(|(_, v)| some(v)) {
+                        *total += share * v;
+                    }
+                }
+                Some(totals.into_iter().map(|n| if some(&n) { Rational::new(n, under.clone()) } else { rat_zero() }).collect())
+            };
+            // That only pays if there is something to add up, unlike in a function that takes few
+            // points to the same place.
+            let products = || steps.iter().map(|&(t, _)| other.rows[t][..width].iter().filter(|q| some(q.numer())).count()).sum::<usize>();
+            let adds_up = steps.len() > 2 && products() > width;
+            if let Some(out) = adds_up.then(in_whole_numbers).flatten() {
+                return out;
+            }
+            let mut totals = vec![rat_zero(); width];
+            for (t, p) in steps {
+                for (total, q) in totals.iter_mut().zip(&other.rows[t][..width]).filter(|(_, q)| some(q.numer())) {
+                    if some(total.numer()) {
+                        *total += p * q;
+                    } else {
+                        *total = p * q;
+                    }
+                }
+            }
+            totals
+        };
+        Ok(Kernel { rows: self.rows.iter().map(row).collect() })
     }
 
     /// Push a measure through the kernel: `out[j] = Σ_i μ_i K[i][j]`.
@@ -1595,6 +1629,34 @@ mod tests {
         // a kernel whose rows do not sum to 1 is kept as given, not repaired
         let bad = Kernel::new(&[rats(&["1/2", "1/4"])]).unwrap_err();
         assert!(matches!(bad, Error::MassNotOne(_)));
+    }
+
+    #[test]
+    fn composing_is_the_sum_over_every_step() {
+        use rand::{Rng, SeedableRng};
+        let g = &mut rand_chacha::ChaCha8Rng::seed_from_u64(14);
+        // common denominators that stay small, that differ in each row, and that are far too long
+        let bottoms: [&dyn Fn(usize, usize) -> BigInt; 3] = [
+            &|_, _| 12.into(),
+            &|t, j| (7 + 2 * t + j).into(),
+            &|t, j| (BigInt::from(1) << (90 + 7 * t + 31 * j)) + 1,
+        ];
+        for trial in 0..600 {
+            let (n, between, m) = (g.random_range(1..6), g.random_range(1..12), g.random_range(1..6));
+            let often = [0.1, 0.5, 1.0][trial % 3];
+            // some numbers are below 0, as an unchecked kernel can have them, so sums can be 0 too
+            let mut matrix = |rows: usize, cols: usize, bottom: &dyn Fn(usize, usize) -> BigInt| -> Vec<Vec<Rational>> {
+                let mut number = |t, j| if g.random_bool(often) { Rational::new(g.random_range(-3..9).into(), bottom(t, j)) } else { rat_zero() };
+                (0..rows).map(|t| (0..cols).map(|j| number(t, j)).collect()).collect()
+            };
+            let (a, b) = (matrix(n, between, bottoms[trial / 3 % 3]), matrix(between, m, bottoms[trial / 9 % 3]));
+            let cell = |i: usize, j: usize| (0..between).map(|t| &a[i][t] * &b[t][j]).sum::<Rational>();
+            let want: Vec<Vec<Rational>> = (0..n).map(|i| (0..m).map(|j| cell(i, j)).collect()).collect();
+            let found = Kernel::from_rows_unchecked(a.clone()).compose(&Kernel::from_rows_unchecked(b.clone())).unwrap();
+            assert_eq!(found.rows(), want, "trial {trial}");
+            // equal fractions could be written differently, but these are always reduced
+            assert!(found.rows().iter().flatten().zip(want.iter().flatten()).all(|(x, y)| x.denom() == y.denom()));
+        }
     }
 
     /// A random stochastic kernel: every entry is a non-negative integer weight

@@ -48,6 +48,21 @@ pub(crate) struct Table<N> {
     pub(crate) values: Vec<N>,
 }
 
+/// Fractions as whole numbers, and the smallest denominator that they have in common.
+/// `None` if that is longer than `most_bits`.
+pub(crate) fn over_one_denominator(values: &[Rational], most_bits: u64) -> Option<(Vec<BigInt>, BigInt)> {
+    let mut common = BigInt::from(1);
+    for v in values {
+        if !common.is_multiple_of(v.denom()) {
+            common = common.lcm(v.denom());
+            if common.bits() > most_bits {
+                return None;
+            }
+        }
+    }
+    Some((values.iter().map(|v| v.numer() * (&common / v.denom())).collect(), common))
+}
+
 /// The tables in whole numbers, and what the product of all of them is to be divided by.
 /// `None` if some table has no denominator of a reasonable size.
 pub(crate) fn in_whole_numbers(tables: &[Table<Rational>]) -> Option<(Vec<Table<BigInt>>, BigInt)> {
@@ -55,16 +70,7 @@ pub(crate) fn in_whole_numbers(tables: &[Table<Rational>]) -> Option<(Vec<Table<
     let mut under = BigInt::from(1);
     let mut out = vec![];
     for table in tables {
-        let mut common = BigInt::from(1);
-        for v in &table.values {
-            if !common.is_multiple_of(v.denom()) {
-                common = common.lcm(v.denom());
-                if common.bits() > MOST_BITS {
-                    return None;
-                }
-            }
-        }
-        let values = table.values.iter().map(|v| v.numer() * (&common / v.denom())).collect();
+        let (values, common) = over_one_denominator(&table.values, MOST_BITS)?;
         out.push(Table { over: table.over.clone(), values });
         under *= common;
     }
