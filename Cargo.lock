@@ -61,6 +61,7 @@ dependencies = [
 name = "iprob"
 version = "0.1.0"
 dependencies = [
+ "iprob-symmetry",
  "num-bigint",
  "num-integer",
  "num-rational",
@@ -70,6 +71,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "iprob-symmetry"
+version = "0.1.0"
 
 [[package]]
 name = "iprob-train"

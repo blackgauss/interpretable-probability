@@ -1,0 +1,8 @@
+[package]
+name = "iprob-symmetry"
+description = "Exact symmetries of finite relations, and maps that forget what they allow to be forgotten"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
