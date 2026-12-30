@@ -165,6 +165,38 @@ difference between them is small enough to depend on that.
 Learning uses decimals, unlike the rest, and the model it returns is rounded to
 fractions of about a millionth. The score is that of the rounded model.
 
+## How fast to forget
+
+A rate that changes is a hidden state: one arrow moves it overnight, another gives what you see.
+Each day, what you believe goes through the first arrow, and then Bayes' rule adds the day. So
+there is no window to choose. How much old days count follows from how you think the world moves.
+
+In `cargo run --release --example how_fast_to_forget`, about 4 of 20 visitors to a shop buy
+something each day, and from day 9 on about 12. The rate you believe in, under three assumptions:
+
+| day | buyers | it stands still | it drifts | it jumps now and then |
+|---|---|---|---|---|
+| 8 | 4 | 20% | 21% | 20% |
+| 9 | 12 | 25% | 31% | 56% |
+| 12 | 12 | 33% | 47% | 60% |
+
+With normal noise, standing still makes all days count the same, and one speed of drifting halves
+the weight of each day before: 1/2, 1/4, 1/8. So the usual fading average is a model of a drifting
+world. If the world jumps, there are no fixed weights: old days count until something breaks.
+
+**The days can say which it is.** Bits to tell the next day, on 200 made-up histories of 60 days:
+
+| the rate really | "stands still" | "drifts" | "jumps" | last 7 days | last 20 days |
+|---|---|---|---|---|---|
+| stands still | **2.936** | 3.020 | 2.990 | 2.994 | 2.949 |
+| drifts | 3.615 | **3.156** | 3.225 | 3.205 | 3.373 |
+| jumps | 5.690 | 3.779 | **3.214** | 4.056 | 4.994 |
+
+The right assumption wins each time, and the last column shows what a long window costs when things
+change. But something still has to stand still: here, the rule for how the rate moves.
+
+This uses `HiddenClass::markov` with `score`, and `reweigh` for each day. `Gauss` gives the weights.
+
 ## A formula instead of a table
 
 A table has a row for every combination of inputs, a million for twenty yes/no

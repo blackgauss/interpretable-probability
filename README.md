@@ -161,13 +161,13 @@ and Mullee, "Confounding and Simpson's paradox" (BMJ, 1994).
 |---|---|
 | [Write your own model](docs/your-own-model.md) | functions from counts to arrows, and what to watch out for |
 | [Chances, arrows and views](docs/arrows.md) | Bayes' rule, tests and conditional means as arrows, answers with their working, and drawings that commute |
-| [Classes of models](docs/classes.md) | which models are the same, where one fails, how much data it takes, hidden variables, logistic regression, formulas |
+| [Classes of models](docs/classes.md) | which models are the same, where one fails, how much data it takes, hidden variables, rates that change, logistic regression, formulas |
 | [Causes and effects](docs/causes.md) | what would happen if, and what data cannot settle |
 | [What a sample can tell](docs/samples.md) | intervals and tests that hold for any sample size, small groups, and which models are left |
 | [Numbers and networks](docs/numbers.md) | regression and Kalman filters in fractions, groups with normal noise, and small neural networks read and trained |
 | [On an ordinary computer](docs/performance.md) | times and memory on a laptop |
 
-There are 33 programs in [crates/iprob/examples](crates/iprob/examples), and the pages say what each
+There are 34 programs in [crates/iprob/examples](crates/iprob/examples), and the pages say what each
 one shows. Run one with `cargo run --release --example` and its name.
 
 There are two crates. **`iprob`** is all of the above, and a fast sampling engine that reports its
