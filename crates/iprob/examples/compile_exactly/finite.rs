@@ -10,6 +10,11 @@ use crate::repeat;
 use iprob::{rat_one, rat_zero, Rational};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Which numbers of a row are above 0. The other example that looks at this has it too.
+#[allow(dead_code)]
+#[path = "../relations/support.rs"]
+mod support;
+
 /// Everything that a run needs from the model, so that a plan can be used again without it.
 pub struct Ready {
     flat: Flat,
@@ -591,6 +596,24 @@ impl Ready {
     }
 
     pub fn run(&self, meter: &mut impl Meter) -> Outcome<Answer> {
+        self.run_by(meter, None)
+    }
+
+    /// EXPERIMENTAL, and only for whoever asks for it. The same answer, but products of two tables
+    /// that [`on_lists`] can do go only where both are above 0. All else is done as in `run`, also
+    /// the steps of a `repeat`.
+    ///
+    /// The plan, its estimate and its proof know nothing about this, and `replay` works the
+    /// answer out again in its own way. So no proof says that it was right to skip something: the
+    /// answer has to be compared with that of `run`. For each product that was done like this,
+    /// `seen` gets how many numbers were compared with 0, how many products were made, and the
+    /// bytes of the lists.
+    #[allow(dead_code)]
+    pub fn run_on_lists(&self, meter: &mut impl Meter, seen: &mut dyn FnMut([usize; 3])) -> Outcome<Answer> {
+        self.run_by(meter, Some(seen))
+    }
+
+    fn run_by(&self, meter: &mut impl Meter, mut seen: Option<&mut dyn FnMut([usize; 3])>) -> Outcome<Answer> {
         let size = |w: usize| self.flat.wires[w].size();
         // For each table that was made: its wires, and its numbers unless it is used up.
         let mut made: Vec<Option<Vec<Rational>>> = vec![];
@@ -635,9 +658,11 @@ impl Ready {
             let entries: usize = over.iter().map(|&w| size(w)).product();
             let each: usize = sum.iter().map(|&w| size(w)).product();
             meter.hold(entries);
-            let mut out = Vec::with_capacity(entries);
+            // all of the table or nothing, and never if more or less than one wire is added up
+            let mut out = seen.as_mut().filter(|_| sum.len() == 1).and_then(|seen| on_lists(&values, &steps, &sizes, meter, seen)).unwrap_or_default();
+            out.reserve_exact(entries - out.len());
             let (mut at, mut places) = (vec![0; all.len()], vec![0; tables.len()]);
-            for _ in 0..entries {
+            for _ in out.len()..entries {
                 let mut total: Option<Rational> = None;
                 for _ in 0..each {
                     let parts = || values.iter().zip(&places).map(|(v, &p)| &v[p]);
@@ -687,6 +712,61 @@ impl Ready {
         meter.release(values.len());
         self.flat.lay_out(last.over(), values, &self.body.outputs, &self.limits)
     }
+}
+
+/// The product of two tables with one wire between them that is added up, as in [`Ready::run`], but
+/// going only where both are above 0. The tables have no number below 0, as they come from
+/// arrows. `steps` and `sizes` are those of the loop there: first the wires that stay, and then
+/// the one that is added up.
+///
+/// This is only for a table that ends with the wire and one that starts with it, in any order,
+/// that share no other wire and read none twice, and only if the wires of the first come before
+/// those of the second in the result. It gives `None` for everything else, and also if reading
+/// both tables twice and making the products can take more steps than the loop. Nothing is
+/// allocated before that is known. The lists are made from these very numbers and dropped at the
+/// end, as another run of the plan can have its zeros at other places.
+fn on_lists(values: &[&[Rational]], steps: &[Vec<usize>], sizes: &[usize], meter: &mut impl Meter, seen: &mut dyn FnMut([usize; 3])) -> Option<Vec<Rational>> {
+    let (&[_, _], Some((&inner, kept))) = (values, sizes.split_last()) else { return None };
+    let fits = |&(a, b): &(usize, usize)| {
+        let high = steps[a][..kept.len()].iter().take_while(|&&s| s > 0).count();
+        let [rows, wide] = [&kept[..high], &kept[high..]].map(|s| s.iter().product::<usize>());
+        // how each wire moves in tables that are laid out like this
+        let far = |k: usize, end: usize| kept[k + 1..end].iter().product::<usize>();
+        let first = (0..kept.len()).map(|k| if k < high { far(k, high) * inner } else { 0 }).chain([1]);
+        let next = (0..kept.len()).map(|k| if k < high { 0 } else { far(k, kept.len()) }).chain([wide]);
+        let right = steps[a].iter().copied().eq(first) && steps[b].iter().copied().eq(next);
+        (right && values[a].len() == rows * inner && values[b].len() == inner * wide).then_some((values[a], values[b], rows, wide))
+    };
+    let (first, next, rows, wide) = [(0, 1), (1, 0)].iter().find_map(fits)?;
+    let read = 2 * (first.len() + next.len());
+    let most = (support::positive(first).count() * wide).min(support::positive(next).count() * rows);
+    if read + most >= rows * inner * wide {
+        return None;
+    }
+    // each row of the first table is read once, but one of the second for each way that leads to it
+    let lists: Vec<Vec<usize>> = next.chunks(wide).map(|row| support::positive(row).collect()).collect();
+    let (mut out, mut made) = (Vec::with_capacity(rows * wide), 0);
+    for row in first.chunks(inner) {
+        let mut totals: Vec<Option<Rational>> = vec![None; wide];
+        for h in support::positive(row) {
+            made += lists[h].len();
+            for &y in &lists[h] {
+                let product = &row[h] * &next[h * wide + y];
+                meter.multiply(&product);
+                match &mut totals[y] {
+                    Some(t) => {
+                        *t += product;
+                        meter.add(t);
+                    }
+                    none => *none = Some(product),
+                }
+            }
+        }
+        out.extend(totals.into_iter().map(|t| t.unwrap_or_else(rat_zero)));
+    }
+    let bytes = lists.iter().map(|l| std::mem::size_of_val(l) + l.capacity() * std::mem::size_of::<usize>()).sum();
+    seen([read, made, bytes]);
+    Some(out)
 }
 
 #[cfg(test)]
@@ -1006,6 +1086,189 @@ mod tests {
             kinds.iter().filter(|k| k.1).for_each(|k| *seen.entry(k.0).or_default() += 1);
             tally(&step.flat(), body, depth + 1, seen);
         }
+    }
+
+    /// Run on lists too. Gives the answer, how many products of two tables were done on lists, and
+    /// what they looked at together. The answer and all counts must be those of the plain run.
+    fn both_ways(ready: &Ready) -> (Answer, usize, [usize; 3]) {
+        let (mut plain, mut other, mut calls, mut all) = (Counts::default(), Counts::default(), 0, [0; 3]);
+        let want = ready.run(&mut plain).unwrap();
+        let found = ready.run_on_lists(&mut other, &mut |seen| {
+            calls += 1;
+            all.iter_mut().zip(seen).for_each(|(a, s)| *a += s);
+        });
+        assert_eq!(found.unwrap(), want);
+        assert_eq!(other, plain);
+        (want, calls, all)
+    }
+
+    /// A table with small whole numbers, each row to be divided by its total.
+    fn rows(from: &[Wire], to: &[Wire], rows: &[&[i64]]) -> Expr {
+        let row = |row: &&[i64]| row.iter().map(|&v| r(v, row.iter().sum())).collect();
+        Expr::table(from, to, &rows.iter().map(row).collect::<Vec<Vec<_>>>()).unwrap()
+    }
+
+    fn done(expr: &Expr, outputs: &[&str]) -> (Vec<Vec<Rational>>, usize, [usize; 3]) {
+        let question = Question::about(outputs);
+        let (_, ready) = compile(expr, &question, &Rules::all(), &Limits::default()).unwrap();
+        let (answer, calls, seen) = both_ways(&ready);
+        let want = expr.eager_answer(&expr.eager(&Limits::default()).unwrap(), &question).unwrap();
+        assert_eq!(want.differs(&answer), None);
+        (numbers(&answer), calls, seen)
+    }
+
+    /// The lists give the same answers and the same counts on every case that is there, also on
+    /// those where they are used for some products only.
+    #[test]
+    fn lists_change_no_answer() {
+        let limits = Limits::default();
+        let (mut runs, mut used) = (0, 0);
+        let mut look = |expr: &Expr, question: &Question, rules: &Rules| {
+            let Ok((plan, ready)) = compile(expr, question, rules, &limits) else { return };
+            if plan.estimate.multiplications <= Size::of(20_000) {
+                runs += 1;
+                used += usize::from(both_ways(&ready).1 > 0);
+            }
+        };
+        let all = Rule::ALL.map(|r| Rules::all().without(r)).into_iter().chain([Rules::all(), Rules::none()]).collect::<Vec<_>>();
+        for case in fixtures::small() {
+            let Model::Finite(expr) = &case.model else { continue };
+            all.iter().for_each(|rules| look(expr, &case.question, rules));
+        }
+        let mut g = Random { g: ChaCha8Rng::seed_from_u64(900), names: 0 };
+        for round in 0..200 {
+            let from: Vec<Wire> = (0..1 + g.below(2)).map(|_| g.wire()).collect();
+            let expr = g.steps(&from, 1);
+            let outputs: Vec<String> = expr.to().iter().map(Space::name).take(1 + round % 2).collect();
+            let question = Question::about(&outputs.iter().map(String::as_str).collect::<Vec<_>>());
+            all.iter().for_each(|rules| look(&expr, &question, rules));
+        }
+        // chains over up to 8 points, with one or two places above 0 in most rows
+        for _ in 0..200 {
+            let wires: Vec<Wire> = (0..3 + g.below(2)).map(|k| Space::numbered(&format!("w{k}"), 1 + g.below(8)).unwrap()).collect();
+            let step = |g: &mut Random, from: &Wire, to: &Wire| {
+                let row = |g: &mut Random| {
+                    let mut row = vec![0; to.size()];
+                    (0..1 + g.below(2)).for_each(|_| row[g.below(to.size())] += 1 + g.below(4) as i64);
+                    row
+                };
+                let table: Vec<Vec<i64>> = (0..from.size()).map(|_| row(g)).collect();
+                rows(&[from.clone()], &[to.clone()], &table.iter().map(Vec::as_slice).collect::<Vec<_>>())
+            };
+            let steps = wires.windows(2).map(|pair| step(&mut g, &pair[0], &pair[1])).collect();
+            let expr = Expr::then(steps).unwrap();
+            all.iter().for_each(|rules| look(&expr, &Question::about(&[&wires[wires.len() - 1].name()]), rules));
+        }
+        println!("{runs} runs, {used} with lists");
+        assert!(used >= 100, "only {used} of {runs} runs had a use for lists");
+    }
+
+    /// Two children of one hidden coin. If both copy it they always agree, and two coins do not,
+    /// though each child alone is the same. The lists may not take the children for independent.
+    #[test]
+    fn lists_keep_what_two_children_share() {
+        let points = |name: &str| Space::numbered(name, 8).unwrap();
+        // which side it is, and three bits that do not matter
+        let side = |from: &Wire, to: &Wire| rows(&[from.clone()], &[to.clone()], &[[1, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 1]].each_ref().map(|r| &r[..]));
+        let toss = |name: &str| rows(&[], &[bit(name)], &[&[1, 1]]);
+        let children = || Expr::beside(vec![side(&bit("p"), &points("s")), side(&bit("q"), &points("t"))]).unwrap();
+        let copied = Expr::then(vec![toss("h"), Expr::pick(&[bit("h")], &[("p", "h"), ("q", "h")]).unwrap(), children()]).unwrap();
+        let apart = Expr::then(vec![Expr::beside(vec![toss("p"), toss("q")]).unwrap(), children()]).unwrap();
+        let [(one, ..), (two, ..)] = [&copied, &apart].map(|expr| done(expr, &["s", "t"]));
+        let at = |row: &[Rational], s: usize, t: usize| row[8 * s + t].clone();
+        assert_eq!([at(&one[0], 0, 0), at(&one[0], 0, 7), at(&one[0], 7, 7)], [r(1, 2), r(0, 1), r(1, 2)]);
+        assert_eq!([at(&two[0], 0, 0), at(&two[0], 0, 7), at(&two[0], 7, 7)], [r(1, 4), r(1, 4), r(1, 4)]);
+        assert_eq!(done(&copied, &["s"]).0, done(&apart, &["s"]).0);
+    }
+
+    /// `to` moves each of 8 points to another one.
+    fn moved(from: &str, to: &str, by: impl Fn(usize) -> usize) -> Expr {
+        let [a, b] = [from, to].map(|name| Space::numbered(name, 8).unwrap());
+        let table: Vec<Vec<i64>> = (0..8).map(|x| (0..8).map(|y| i64::from(by(x) == y)).collect()).collect();
+        rows(&[a], &[b], &table.iter().map(Vec::as_slice).collect::<Vec<_>>())
+    }
+
+    /// One plan, and tables with zeros at other places. The lists are those of the tables of the run.
+    #[test]
+    fn a_plan_that_is_used_again_gets_its_own_lists() {
+        let limits = Limits::default();
+        let chain = |by: usize| Expr::then(vec![moved("x", "h", |x| (x + by) % 8), moved("h", "y", |h| h / 2)]).unwrap();
+        let question = Question::about(&["y"]);
+        let (plan, _) = compile(&chain(0), &question, &Rules::all(), &limits).unwrap();
+        for by in 0..8 {
+            let ready = ready(&chain(by), &plan, &limits).unwrap();
+            for _ in 0..2 {
+                let (answer, calls, [read, made, bytes]) = both_ways(&ready);
+                assert_eq!((calls, read, made), (1, 256, 8));
+                assert!(bytes >= 8 * (24 + 8));
+                let want: Vec<Vec<Rational>> = (0..8).map(|x| (0..8).map(|y| r(i64::from((x + by) % 8 / 2 == y), 1)).collect()).collect();
+                // the outputs 4 to 7 are never reached, and get an exact 0
+                assert_eq!(numbers(&answer), want);
+            }
+        }
+    }
+
+    /// Only the numbers say what may be skipped, and only the layout says where they are. Here `x`
+    /// and `y` have 8 points and stay, and `h` has 8 and is added up.
+    #[test]
+    fn lists_are_only_for_one_layout() {
+        let one: Vec<Rational> = (0..64).map(|k| r(i64::from(k / 8 == (k % 8 + 3) % 8), 1)).collect();
+        let other: Vec<Rational> = (0..64).map(|k| r(i64::from(k / 8 / 2 == k % 8), 1)).collect();
+        let twice: Vec<Rational> = one.iter().flat_map(|p| vec![p.clone(); 8]).collect();
+        let look = |values: &[&[Rational]], steps: &[Vec<usize>], sizes: &[usize]| on_lists(values, steps, sizes, &mut (), &mut |_| ());
+        // how `x`, `y` and `h` move in a table over `x, h`, and in one over `h, y`
+        let (first, next) = (vec![8, 0, 1], vec![0, 1, 8]);
+        let want: Vec<Rational> = (0..64).map(|k| (0..8).map(|h| &one[k / 8 * 8 + h] * &other[h * 8 + k % 8]).sum()).collect();
+        assert_eq!(look(&[&one, &other], &[first.clone(), next.clone()], &[8, 8, 8]).unwrap(), want);
+        // which of the two is named first does not matter
+        assert_eq!(look(&[&other, &one], &[next.clone(), first.clone()], &[8, 8, 8]).unwrap(), want);
+        for (what, values, steps) in [
+            ("the first is over h, x", [&one, &other], [vec![1, 0, 8], next.clone()]),
+            ("the second is over y, h", [&one, &other], [first.clone(), vec![0, 8, 1]]),
+            ("the result starts with y", [&one, &other], [vec![0, 8, 1], vec![1, 0, 8]]),
+            ("both have x", [&one, &other], [first.clone(), vec![8, 1, 64]]),
+            ("the first has x twice", [&twice, &other], [vec![72, 0, 1], next.clone()]),
+            ("the second has h twice", [&one, &twice], [first.clone(), vec![0, 1, 72]]),
+            ("the first does not have h", [&one, &other], [vec![8, 1, 0], next.clone()]),
+        ] {
+            assert_eq!(look(&[values[0], values[1]], &steps, &[8, 8, 8]), None, "{what}");
+        }
+        assert_eq!(look(&[&one], &[first.clone()], &[8, 8, 8]), None);
+        assert_eq!(look(&[&one, &other, &one], &[first.clone(), next, first], &[8, 8, 8]), None);
+    }
+
+    /// What the lists are not for is done by the loop, and nobody hears of lists.
+    #[test]
+    fn what_does_not_fit_is_done_by_the_loop() {
+        let points = |name: &str| Space::numbered(name, 8).unwrap();
+        let full: Vec<Vec<i64>> = (0..8).map(|x| (0..8).map(|y| 1 + (x + y) % 3).collect()).collect();
+        let full: Vec<&[i64]> = full.iter().map(Vec::as_slice).collect();
+        let dense = Expr::then(vec![rows(&[points("x")], &[points("h")], &full), rows(&[points("h")], &[points("y")], &full)]).unwrap();
+        assert_eq!(done(&dense, &["y"]).1, 0);
+        // one of the two is enough to skip most of it, but not if there is only one input
+        for expr in [
+            Expr::then(vec![rows(&[points("x")], &[points("h")], &full), moved("h", "y", |h| h)]).unwrap(),
+            Expr::then(vec![moved("x", "h", |h| h), rows(&[points("h")], &[points("y")], &full)]).unwrap(),
+        ] {
+            assert_eq!(done(&expr, &["y"]).1, 1);
+        }
+        let state = Expr::then(vec![rows(&[], &[points("h")], &[&[1, 0, 0, 0, 0, 0, 0, 0]]), moved("h", "y", |h| h)]).unwrap();
+        assert_eq!(done(&state, &["y"]).1, 0);
+
+        // the wire `x` is in both tables, or twice in one of them
+        let x = Space::numbered("x", 4).unwrap();
+        let copy = |names: &[(&str, &str)]| Expr::pick(&[x.clone()], names).unwrap();
+        let from_two = |a: &str, b: &str, to: &str| {
+            let table: Vec<Vec<i64>> = (0..16).map(|k| (0..4).map(|y| i64::from(y == (k / 4 + k) % 4)).collect()).collect();
+            rows(&[a, b].map(|n| Space::numbered(n, 4).unwrap()), &[Space::numbered(to, 4).unwrap()], &table.iter().map(Vec::as_slice).collect::<Vec<_>>())
+        };
+        let keep = |name: &str| Expr::identity(&[Space::numbered(name, 4).unwrap()]).unwrap();
+        let shared = Expr::then(vec![copy(&[("a", "x"), ("b", "x"), ("c", "x")]), Expr::beside(vec![from_two("a", "b", "h"), keep("c")]).unwrap(), from_two("h", "c", "y")]).unwrap();
+        assert_eq!(done(&shared, &["y"]).1, 0);
+        let last: Vec<Vec<i64>> = (0..4).map(|h| (0..4).map(|y| i64::from(h == y)).collect()).collect();
+        let last = rows(&[Space::numbered("h", 4).unwrap()], &[Space::numbered("y", 4).unwrap()], &last.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let twice = Expr::then(vec![copy(&[("a", "x"), ("b", "x")]), from_two("a", "b", "h"), last]).unwrap();
+        assert_eq!(done(&twice, &["y"]).1, 0);
     }
 
     fn step() -> Expr {
