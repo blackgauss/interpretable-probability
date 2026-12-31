@@ -202,15 +202,24 @@ impl Fold<'_> {
             .collect();
         let mut score = [0.; 3];
         for (q, &w) in self.q.iter().zip(&self.w) {
-            let mut a = [f64::NEG_INFINITY; 3];
+            // Online log-sum-exp. Accumulate relative to the largest
+            // log density seen so far and take one log per bandwidth.
+            let mut peak = [f64::NEG_INFINITY; 3];
+            let mut sums = [0.0_f64; 3];
             for (row, k) in x.iter().zip(&params) {
                 let dist = distance(row, q);
                 for j in 0..3 {
-                    a[j] = add_log(a[j], k[j].0 - k[j].1 * dist)
+                    let log = k[j].0 - k[j].1 * dist;
+                    if log > peak[j] {
+                        sums[j] = 1.0 + sums[j] * (peak[j] - log).exp();
+                        peak[j] = log;
+                    } else if log != f64::NEG_INFINITY {
+                        sums[j] += (log - peak[j]).exp();
+                    }
                 }
             }
             for j in 0..3 {
-                score[j] -= w * a[j] * std::f64::consts::LOG2_E
+                score[j] -= w * (peak[j] + sums[j].ln()) * std::f64::consts::LOG2_E
             }
         }
         if score.iter().all(|s| s.is_finite()) {

@@ -103,13 +103,22 @@ impl Trial<'_> {
             let micros = || clock.map_or(0, |t| t.elapsed().as_micros());
             let refit = micros();
             let mut c = Scores::new();
+            // Different generators can realize the same canonical observation.
+            // Keep each rule for coverage, but solve identical laws only once.
+            let mut solved = BTreeMap::new();
             for candidate in m.candidates() {
+                if let Some(&value) = solved.get(&candidate.labels) {
+                    c.insert(candidate.name.clone(), value);
+                    continue;
+                }
                 gaussian_work = gaussian_work
                     .saturating_add(d * d * (train.len() + candidate.groups * (d + test.len())));
                 if gaussian_work > 2_000_000_000 {
                     return Err("Gaussian evaluation exceeds two billion covariance and triangular solve terms".into());
                 }
-                c.insert(candidate.name.clone(), f.gaussian(candidate)?);
+                let value = f.gaussian(candidate)?;
+                solved.insert(&candidate.labels, value);
+                c.insert(candidate.name.clone(), value);
             }
             c.insert("native".into(), c[&m.selected().name]);
             costs.push(c);
