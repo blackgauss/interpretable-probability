@@ -1,0 +1,150 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which points belong together? · iprob</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f4f2ec;color:#163644;font:15px/1.45 system-ui,sans-serif;padding:24px;max-width:1200px}header,.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{font:clamp(28px,4vw,48px)/1.1 Georgia,serif;margin:8px 0}
+small{display:block;font:bold 11px/1.5 monospace;letter-spacing:.1em;color:#176b64;text-transform:uppercase;margin-bottom:10px}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(324px,1fr);gap:18px;margin-top:18px}
+section{background:#fffefb;border:1px solid #dbdcd4;border-radius:12px;padding:18px;min-width:0}
+aside{display:flex;flex-direction:column;gap:12px}canvas{display:block;width:100%;aspect-ratio:1;cursor:crosshair;touch-action:manipulation}
+p{margin:8px 0}button,select,input{font:inherit;color:inherit;accent-color:#156861}select,button,input[type=number]{background:white;border:1px solid #b2c5be;border-radius:6px;padding:6px;max-width:100%}button,select{cursor:pointer}
+button:hover{background:#e9f1ed}input[type=number]{width:75px}input[type=range]{display:block;width:100%;margin:12px 0}
+#result{font:20px Georgia;margin:12px 0}.muted{font-size:13px;color:#455f68}.big{font:30px Georgia;color:#105f5b}#summary{border-left:3px solid #da8054;padding-left:12px}
+footer{padding:15px 0}
+@media(max-width:820px){main{display:block}aside{margin-top:12px}body{padding:12px}section{padding:12px}}
+</style>
+<header><div><small>iprob &nbsp; / &nbsp; clustering lab</small><h1>Which points belong together?</h1></div>
+<select id="dataset" aria-label="Dataset"><option value="0">Interlocking spirals</option><option value="1">Uniform cloud</option></select></header>
+<div id="result"></div>
+<main><section>
+<div class="row"><select id="view" aria-label="Representation"></select><label><input id="axes" type="checkbox"> Tangents</label></div>
+<canvas id="plot" width="1100" height="1100" aria-label="Partition of 500 points. Select rows below to inspect the path."></canvas>
+<div class="row"><span id="stats"></span><label><input id="links" type="checkbox" checked> Show joins</label></div>
+<p class="muted" id="note"></p>
+</section><aside>
+<section><small>01 &nbsp; / &nbsp; Fitted alternatives</small>
+<div class="row"><select id="choice" aria-label="Candidate"></select><button id="reset">Selected fit</button></div>
+<p id="summary"></p><p class="muted">Weights describe competition among the fitted candidates. They are heuristic, not calibrated probabilities.</p></section>
+<section><small>02 &nbsp; / &nbsp; Replay a forest</small>
+<div class="row"><select id="family" aria-label="Edge cost"></select><button id="play">Replay joins</button></div>
+<input type="range" id="scale" min="0" aria-label="Number of joins">
+<div id="merge"></div><p class="muted">Replay shows raw merges in cost order. Candidate cuts can retain small branches after the cutoff. Equal costs may appear one edge at a time.</p></section>
+<section><small>03 &nbsp; / &nbsp; Pair evidence</small>
+<div class="row"><label>A <input type="number" min="0" max="499" id="a" value="0"></label><label>B <input type="number" min="0" max="499" id="b" value="12"></label><button id="next">Pick A</button></div>
+<p class="muted">Click the plot to set A and B in turn, or enter zero-based row IDs.</p>
+<div id="pair"></div><div id="evidence"></div></section>
+</aside></main>
+<footer class="muted">Colors denote local group IDs and repeat after eight groups. Reference labels are withheld from discovery. Coordinates and axes are rounded for display. The explorer replays saved native results locally.</footer>
+<script>
+const fits=/*FITS*/;
+const el=id=>document.getElementById(id), cv=el("plot"), ctx=cv.getContext("2d");
+const palette=["#067d75","#d05a26","#4866ad","#9f468d","#886f12","#553c84","#914433","#659237"];
+const pct=x=>(100*x).toFixed(1)+"%", fmt=x=>Number(x.toPrecision(4));
+const menu=(id,labels)=>el(id).replaceChildren(...labels.map((v,i)=>new Option(v,i)));
+let data,points,next="a",timer;
+function reset(){
+  el("choice").value=data.candidates.findIndex(c=>c.name===data.selected);
+  choose();
+}
+function choose(){
+  stop();
+  const c=data.candidates[+el("choice").value];
+  el("family").value=c.family??0;
+  const joins=data.families[+el("family").value].joins;
+  el("scale").max=joins.length;
+  el("scale").value=joins.filter(e=>c.cut===null||e[2]<c.cut).length;
+  el("view").value="0";
+  render();
+}
+function load(){
+  data=fits[+el("dataset").value];
+  const extent=Math.max(...data.x.flat().map(Math.abs));
+  points=data.x.map(([x,y])=>[550+495*x/extent,550-495*y/extent]);
+  menu("choice",data.candidates.map(c=>c.name+" · "+pct(c.w)));
+  menu("family",data.families.map(f=>f.name));
+  menu("view",["Candidate partition","Merge replay","Agreement with A","K-means · k = 2",...(data.truth?["Generating labels"]:[])]);
+  el("result").textContent="Native selection · "+data.selected+"  /  "+data.status+"  ·  "+data.edges.toLocaleString()+" neighborhood edges";
+  reset();
+}
+function components(edges){
+  const parent=points.map((_,i)=>i);
+  function root(i){while(i!==parent[i])i=parent[i];return i}
+  for(const [u,v] of edges)parent[root(u)]=root(v);
+  const ids=parent.map(root),unique=[...new Set(ids)];
+  return ids.map(id=>unique.indexOf(id))
+}
+function path(edges,a,b){
+  const adj=points.map(()=>[]);
+  for(const [u,v,c] of edges){adj[u].push([v,c]);adj[v].push([u,c])}
+  const prev=[],queue=[a];prev[a]=[];
+  for(const u of queue)for(const [v,c] of adj[u])if(!prev[v]){
+    prev[v]=[u,v,c];queue.push(v)
+  }
+  if(!prev[b])return null;
+  const out=[];
+  for(let i=b;i!==a;i=prev[i][0])out.push(prev[i]);
+  return out;
+}
+function line([x,y],[u,v],color,width){
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke()
+}
+function circle([x,y],r,color){
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill()
+}
+function render(){
+  const view=+el("view").value, c=data.candidates[+el("choice").value], f=data.families[+el("family").value];
+  const a=+el("a").value,b=+el("b").value, n=+el("scale").value;
+  const m=f.joins[n-1];
+  el("merge").textContent=m?"Join "+n+" / "+f.joins.length+" · "+m[0]+" ↔ "+m[1]+" · cost "+fmt(m[2])+" · smaller side "+m[3]:"No joins yet";
+  el("summary").textContent=c.groups+" group"+(c.groups===1?"":"s")+" · score "+fmt(c.score)+" · weight "+pct(c.w)+(c.cut===null?"":" · cut "+fmt(c.cut));
+  const edges=view===1?f.joins.slice(0,n):view===0&&c.family!==null?data.families[c.family].joins.filter(e=>e[3]<data.minimum||c.cut===null||e[2]<c.cut):[];
+  const labels=view===1?components(edges):view===3?data.means:view===4?data.truth:c.labels;
+  const together=points.map((_,i)=>data.candidates.reduce((t,v)=>t+(v.labels[a]===v.labels[i]?v.w:0),0));
+  const route=path(edges,a,b);
+  ctx.clearRect(0,0,1100,1100);
+  if(el("axes").checked)data.tangents.forEach(([u,v],i)=>{
+    const [x,y]=points[i];line([x-20*u,y+20*v],[x+20*u,y-20*v],"#52647180",1.8)
+  });
+  if(el("links").checked)for(const [u,v] of edges)line(points[u],points[v],"#52647188",2.2);
+  if(route)for(const [u,v] of route)line(points[u],points[v],"#192d3b",6);
+  if(view===1&&m)line(points[m[0]],points[m[1]],"#ea246f",9);
+  points.forEach((p,i)=>circle(p,7,view===2?"hsl(176 75% "+(89-together[i]*67)+"%)":palette[labels[i]%8]));
+  for(const [id,letter] of [[a,"A"],[b,"B"]]){
+    circle(points[id],20,"#fff");circle(points[id],17,"#112c3c");ctx.fillStyle="#fff";ctx.font="bold 21px sans-serif";ctx.textAlign="center";ctx.fillText(letter,points[id][0],points[id][1]+7)
+  }
+  el("stats").textContent=points.length+" points · "+(view===2?"light 0% → dark 100%":new Set(labels).size+" groups · "+labels.filter(x=>x===labels[a]).length+" with A");
+  el("note").textContent=[
+    c.family===null?"The trivial candidate groups every row without requiring a path.":"Lines show retained forest joins. A dark path connects A and B when possible.",
+    "Pink marks the most recent join. Move the slider backward to undo it.",
+    "Darker points more often share a group with A across weighted candidates.",
+    "K-means was given two groups, even on the uniform cloud.",
+    "Reference labels are available for evaluation only."
+  ][view];
+  el("pair").innerHTML='<span class="big">'+pct(together[b])+'</span> weighted agreement';
+  el("evidence").textContent=view===2?"The total weight of candidates grouping A with B.":(labels[a]===labels[b]?"Together":"Separated")+" in this view."+(route&&route.length?" Path of "+route.length+" joins, peak cost "+fmt(Math.max(...route.map(e=>e[2])))+".":"");
+}
+function stop(){clearInterval(timer);el("play").textContent="Replay joins"}
+function replay(){el("view").value="1";render()}
+el("play").onclick=()=>{
+  if(el("play").textContent==="Pause"){stop();return}
+  const range=el("scale");
+  if(+range.value===+range.max)range.value=0;
+  el("play").textContent="Pause";
+  timer=setInterval(()=>{range.value=Math.min(+range.max,+range.value+3);replay();if(+range.value===+range.max)stop()},55)
+};
+el("family").onchange=()=>{stop();el("scale").max=data.families[+el("family").value].joins.length;replay()};
+el("scale").oninput=()=>{stop();replay()};
+el("choice").onchange=choose;
+el("reset").onclick=reset;
+el("dataset").onchange=load;
+for(const id of ["view","axes","links"])el(id).onchange=()=>{stop();render()};
+for(const id of ["a","b"])el(id).onchange=()=>{el(id).value=Math.max(0,Math.min(points.length-1,Math.round(+el(id).value)));render()};
+el("next").onclick=()=>{next=next==="a"?"b":"a";el("next").textContent="Pick "+next.toUpperCase()};
+cv.onclick=e=>{
+  const rect=cv.getBoundingClientRect(),x=1100*(e.clientX-rect.left)/rect.width,y=1100*(e.clientY-rect.top)/rect.height;
+  const ds=points.map(([u,v])=>Math.hypot(u-x,v-y));
+  el(next).value=ds.indexOf(Math.min(...ds));el("next").onclick();render()
+};
+load();
+</script></html>
