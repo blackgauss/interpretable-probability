@@ -1,4 +1,4 @@
-"""Python client for the native iprob-tabular CLI. No fallback learner."""
+"""Python client for the native iprob CLIs. No fallback learner."""
 
 import csv
 import json
@@ -43,8 +43,8 @@ def _table(path, rows):
     return path
 
 
-def _call(*args):
-    exe = os.environ.get("IPROB_TABULAR", "iprob-tabular")
+def _call(*args, program="tabular"):
+    exe = os.environ.get(f"IPROB_{program.upper()}", f"iprob-{program}")
     result = subprocess.run(
         [exe, *map(str, args)], check=False, text=True, capture_output=True
     )
@@ -310,3 +310,122 @@ def split(
         if report or weight is not None or (group is not None and time is not None):
             return result
         return {k: result[k] for k in ("train", "validation", "test")}
+
+
+class Clustering:
+    """A replayable native fit. Indices always refer to the fitting order."""
+
+    def __init__(self, record, result):
+        self._bytes = record
+        self._result = result
+
+    @property
+    def status(self):
+        return self._result["status"]
+
+    def assignments(self):
+        return self._result["assignments"].copy()
+
+    def information(self):
+        """Finite partition as lists of members, in first occurrence order."""
+        groups = [[] for _ in range(self._result["groups"])]
+        for i, g in enumerate(self.assignments()):
+            groups[g].append(i)
+        return groups
+
+    def alternatives(self):
+        """Return all proposals, including duplicate partitions under different metrics."""
+        from copy import deepcopy
+
+        return deepcopy(self._result["candidates"])
+
+    def summary(self):
+        return {
+            k: v
+            for k, v in self._result.items()
+            if k not in ("assignments", "candidates", "predictions")
+        }
+
+    def describe(self):
+        s = self.summary()
+        return f"{s['selected']} ({self.status}) with {s['groups']} group(s), masses {s['mass']}. {s['reason']} {s['support']}"
+
+    def _run(self, *options, query=None, change=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = root / "model.json"
+            model.write_bytes(self._bytes)
+            args = ["inspect", model, *options]
+            if query is not None:
+                args.extend(["--test", _table(root / "test.csv", query)])
+            if change:
+                args.extend(["--save", root / "updated.json"])
+            out = _call(*args, program="clustering")
+            if change:
+                return Clustering((root / "updated.json").read_bytes(), out)
+            return out
+
+    def predict(self, data):
+        """Assign by the nearest training point, ties by earliest fit row."""
+        return self._run(query=data)["predictions"]
+
+    def hierarchy(self):
+        """Native spanning forests and geometry, indexed by candidate family."""
+        data = self._run("--details")
+        return {k: data[k] for k in ("geometry", "families", "minimum")}
+
+    def explain(self, i):
+        return self._run("--row", i)["observation"]
+
+    def explain_pair(self, i, j):
+        return self._run("--pair", i, j)["pair"]
+
+    def select(self, name):
+        return self._run("--select", name, change=True)
+
+    def simplified(self, name="trivial"):
+        return self._run("--simplify", name, change=True)
+
+    def observe_pair(self, i, j, *, same, reliability):
+        """Return a new decision using external evidence. Same must be Boolean."""
+        if not isinstance(same, bool):
+            raise TypeError("same must be Boolean")
+        return self._run(
+            "--observe", i, j, "same" if same else "different", reliability, change=True
+        )
+
+    def save(self, path):
+        with open(path, "xb") as stream:
+            stream.write(self._bytes)
+
+
+def cluster(data, *, weight=None, k=16, scales=8, max_checks=80_000_000, ridge=True):
+    """Discover partitions of numeric columns in their supplied units."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        model = root / "model.json"
+        args = [
+            "fit",
+            _table(root / "input.csv", data),
+            "--k",
+            k,
+            "--scales",
+            scales,
+            "--max-checks",
+            max_checks,
+            "--save",
+            model,
+        ]
+        if weight is not None:
+            args.extend(["--weight", weight])
+        if not ridge:
+            args.append("--no-ridge")
+        result = _call(*args, program="clustering")
+        return Clustering(model.read_bytes(), result)
+
+
+def load_cluster(path):
+    """Replay a saved clustering. Supply only trusted fit records."""
+    record = Path(path).read_bytes()
+    result = _call("inspect", path, program="clustering")
+    return Clustering(record, result)

@@ -1,5 +1,8 @@
 //! Sparse, inspectable proposals for finite empirical partitions.
 pub mod geometry;
+mod inspect;
+pub use inspect::components;
+mod archive;
 mod ridge;
 mod search;
 use geometry::{Edge, Geometry};
@@ -79,6 +82,9 @@ pub struct Cluster {
     candidates: Vec<Candidate>,
     families: Vec<Family>,
     chosen: usize,
+    decision: String,
+    distances: Option<Vec<Vec<f64>>>,
+    updates: Vec<(usize, usize, bool, String)>,
 }
 impl Cluster {
     pub fn fit(points: Vec<Vec<f64>>, weights: Option<Vec<Q>>, config: Config) -> Result<Self> {
@@ -134,6 +140,9 @@ impl Cluster {
             candidates,
             families,
             chosen,
+            distances: None,
+            decision: String::new(),
+            updates: vec![],
         })
     }
     pub fn assignments(&self) -> &[usize] {
@@ -149,6 +158,9 @@ impl Cluster {
         &self.geometry
     }
     pub fn status(&self) -> &str {
+        if !self.decision.is_empty() {
+            return &self.decision;
+        }
         if self.chosen == 0 {
             "unsupported"
         } else if self
@@ -168,6 +180,9 @@ impl Cluster {
         Ok(Information::by(space, |i| self.assignments()[i]))
     }
     pub fn predict(&self, queries: &[Vec<f64>]) -> Result<Vec<usize>> {
+        if self.points.is_empty() {
+            return Err("precomputed distances have no coordinate extension".into());
+        }
         Ok(
             geometry::nearest(&self.points, queries, self.cfg.max_checks)?
                 .iter()
