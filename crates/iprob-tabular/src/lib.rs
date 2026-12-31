@@ -112,7 +112,8 @@ impl Fitted {
             serde_json::from_value(v["encoder"].clone()).map_err(|e| e.to_string())?;
         encoder.validate()?;
         let model = Model::from_value(&v["model"])?;
-        if model.names() != encoder.names()
+        if encoder.uses(&target)
+            || model.names() != encoder.names()
             || classes.windows(2).any(|a| a[0] >= a[1])
             || classes.iter().any(String::is_empty)
             || model.task()
@@ -185,5 +186,57 @@ impl Fitted {
             {"table":{"from":[target],"to":[event],"rows":membership}}
         ]},"expected":answer,"label":label,"row":i}),
         )
+    }
+}
+
+impl Fitted {
+    /// Compare empirical groups and the value of one observable for a population.
+    /// The target law is the fitted prediction, not a measured causal effect.
+    /// Utility rows follow classes, columns follow actions.
+    pub fn value_of_information(
+        &self,
+        d: &Dataset,
+        field: &str,
+        utility: &[Vec<Rational>],
+    ) -> Result<Rational> {
+        use iprob::{value, Arrow};
+        if !self.encoder.uses(field) || self.classes.is_empty() {
+            return Err("expected a fitted input column and a classification model".into());
+        }
+        let ids: Vec<_> = (0..d.len()).collect();
+        let view = d.view(&ids)?;
+        let info = view.information(field)?;
+        // Bound all explicit channels, including the observation arrow.
+        if d.len()
+            .saturating_mul(info.groups().max(self.classes.len()))
+            > 1_000_000
+        {
+            return Err(
+                "value query exceeds one million cells, supply a smaller reference sample".into(),
+            );
+        }
+        let rows = self.encode(d, &ids)?;
+        let predictions = self.model.arrow(view.space(), &rows)?;
+        let compute = || -> iprob::Result<Rational> {
+            let population = Arrow::uniform(view.space())?;
+            let prior = population.then(&predictions)?;
+            let observations = predictions
+                .invert(&population)?
+                .arrow
+                .then(&info.arrow()?)?;
+            let baseline = Arrow::discard(predictions.target())?;
+            Ok(value(&observations, &prior, utility)? - value(&baseline, &prior, utility)?)
+        };
+        compute().map_err(|e| e.to_string())
+    }
+
+    /// Recompute pooled leaf estimates from a prefix, without fitting a new tree.
+    pub fn simplified(&self, depth: usize) -> Result<Self> {
+        Ok(Self {
+            target: self.target.clone(),
+            classes: self.classes.clone(),
+            encoder: self.encoder.clone(),
+            model: self.model.simplified(depth)?,
+        })
     }
 }

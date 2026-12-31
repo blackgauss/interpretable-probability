@@ -1,4 +1,4 @@
-//! Exact, indexed empirical data.
+#![doc = include_str!("../README.md")]
 use iprob::{rat_int as r, Rational as Q};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -91,6 +91,9 @@ pub struct Encoder {
     names: Vec<String>,
 }
 impl Encoder {
+    pub fn uses(&self, name: &str) -> bool {
+        self.fields.iter().any(|(n, _, _)| n == name)
+    }
     fn labels(&self) -> Result<Vec<String>> {
         let mut out = vec![];
         unique(&self.fields.iter().map(|v| v.0.clone()).collect::<Vec<_>>())?;
@@ -166,6 +169,9 @@ impl Encoder {
                 let mut out = Vec::with_capacity(self.names.len());
                 for ((_, levels, missing), &j) in self.fields.iter().zip(&cols) {
                     let v = &data.row(i)[j];
+                    if v.is_empty() && !*missing {
+                        return Err(format!("unexpected missing value in {}", data.names[j]));
+                    }
                     if let Some(cats) = levels {
                         out.extend(cats.iter().map(|s| r((s == v) as i64)))
                     } else {

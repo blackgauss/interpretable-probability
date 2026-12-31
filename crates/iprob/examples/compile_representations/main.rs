@@ -94,6 +94,7 @@ fn main() -> Outcome<()> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["demo"] => demo(),
+        ["expression", file, word] => external_expression(file, word),
         ["check"] => check(),
         ["pilot", directory] => bench::run(Path::new(directory), true),
         ["run", directory] => bench::run(Path::new(directory), false),
@@ -321,3 +322,19 @@ fn indented(text: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// Accept a bounded finite expression and a question from a downstream fitted model.
+fn external_expression(file: &str, word: &str) -> Outcome<()> {
+    let input: Value = serde_json::from_str(&std::fs::read_to_string(file)?)?;
+    let program = record::Program::Expr(expr::Expr::from_json(&input["expr"])?);
+    let question: Question = serde_json::from_value(input["question"].clone())?;
+    let mut work = Work::new(Caps::default());
+    let done = compile(&program, &question, mode(word)?, &mut work)?;
+    let proof = match done.certificate {
+        Certificate::Plain(text) => text,
+        Certificate::Reduced(record) => record.text(&mut work)?,
+    };
+    require(matches!(replayed(&proof)?, Verdict::Accepted(_)), "proof did not replay")?;
+    println!("{}", json!({"answer":done.answer, "proof":proof}));
+    Ok(())
+}

@@ -47,3 +47,28 @@ fn regression_mean_is_exact() {
     let m = Fitted::fit(&d, "y", true, None, Config::default()).unwrap();
     assert_eq!(m.predict(&d).unwrap()[0], [r(1) / r(5)]);
 }
+
+#[test]
+fn value_and_prefix_are_empirical() {
+    let d = Dataset::from_csv("x,z,y\n0,a,no\n0,b,no\n1,a,yes\n1,b,yes\n").unwrap();
+    let m = Fitted::fit(
+        &d,
+        "y",
+        false,
+        None,
+        Config {
+            min_leaf: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let u = [vec![r(1), r(0)], vec![r(0), r(1)]];
+    assert_eq!(m.value_of_information(&d, "x", &u).unwrap(), r(1) / r(2));
+    assert_eq!(m.value_of_information(&d, "z", &u).unwrap(), r(0));
+    assert!(m.value_of_information(&d, "y", &u).is_err());
+    let mut v = m.simplified(0).unwrap().to_value();
+    let simple = Fitted::from_value(&v).unwrap();
+    assert_eq!(simple.value_of_information(&d, "x", &u).unwrap(), r(0));
+    v["target"] = json!("x");
+    assert!(Fitted::from_value(&v).is_err());
+}
