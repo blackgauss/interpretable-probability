@@ -12,4 +12,8 @@ Started from 891791a on codex/empirical-learning. All work stays separate from m
 
 ## Milestones
 
-In progress: iprob-data (schema, empirical views), iprob-learning (fitted partitions), iprob-tabular (adapter, CLI), benchmark suite. Pending: Python, cross-domain and hierarchical experiments, compiler replay, performance comparisons, independent review and final evidence.
+1. Extracted native tree topology and checked equivalence. Built the empirical, learning and CSV layers and added persistent routing and evidence.
+2. Tested held-out assignments and cross-fitted composition. Kept recursive learning experimental after comparison against wider flat controls. Tested geometry and movement on unseen layouts.
+3. Added grouped splitting, fitted-event export, CLI inspection and Python deployment. Independent reviews led to shape checks, overflow protection and stronger evidence checks.
+4. Ran nine real tasks and independent CSV replay. Measured a million-row read bottleneck, switched to buffered input and checked exact output. Compared validation simplification and shrinkage.
+5. Replayed compiled answers and corruptions, exercised a clean Rust consumer and isolated Python installation, and ran workspace tests. See the [final report](report.md) for results, negative controls and remaining work.

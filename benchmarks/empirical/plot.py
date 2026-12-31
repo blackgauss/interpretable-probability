@@ -43,6 +43,8 @@ def figure(title, sub):
 def save(fig, name, footer):
     fig.text(0.035, 0.046, footer, fontsize=10)
     fig.savefig(root / (name + ".svg"), metadata={"Date": None})
+    svg = root / (name + ".svg")
+    svg.write_text("".join(line.rstrip() + "\n" for line in svg.read_text().splitlines()))
     fig.savefig(root / (name + ".png"), dpi=155)
 
 
