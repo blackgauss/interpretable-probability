@@ -191,13 +191,28 @@ impl Partition {
 
     /// The finest partition in which both points of each pair are together.
     pub fn joining(points: usize, pairs: impl IntoIterator<Item = (usize, usize)>) -> Result<Self> {
+        Self::joining_with(points, pairs, |_, _, _| {})
+    }
+
+    /// As in [Self::joining], visiting each successful join in input order.
+    /// The callback gets the zero-based edge position and the representatives
+    /// (smallest member) of the two blocks immediately before joining them.
+    /// These edges alone suffice to reproduce the same partition at each prefix.
+    pub fn joining_with(
+        points: usize,
+        pairs: impl IntoIterator<Item = (usize, usize)>,
+        mut visit: impl FnMut(usize, usize, usize),
+    ) -> Result<Self> {
         let mut up: Vec<usize> = (0..points).collect();
-        for (i, j) in pairs {
+        for (index, (i, j)) in pairs.into_iter().enumerate() {
             if let Some(&point) = [i, j].iter().find(|&&i| i >= points) {
                 return Err(Error::NoSuchPoint { point, points });
             }
             let (a, b) = (top(&mut up, i), top(&mut up, j));
-            up[a.max(b)] = a.min(b);
+            if a != b {
+                visit(index, a, b);
+                up[a.max(b)] = a.min(b);
+            }
         }
         Ok(Self::by(points, |i| top(&mut up, i)))
     }

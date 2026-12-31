@@ -1,0 +1,17 @@
+[package]
+name = "iprob-clustering"
+description = "Inspect multiscale partitions of sparse neighborhood relations"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+iprob = {path="../iprob"}
+iprob-data = {path="../iprob-data"}
+iprob-learning = {path="../iprob-learning"}
+iprob-symmetry = {path="../iprob-symmetry"}
+serde.workspace = true
+serde_json = {workspace=true,features=["float_roundtrip"]}
+rand.workspace = true
+rand_chacha.workspace = true

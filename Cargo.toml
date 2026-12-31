@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/iprob", "crates/iprob-symmetry", "crates/iprob-train", "crates/iprob-data", "crates/iprob-learning", "crates/iprob-tabular"]
+members = ["crates/iprob", "crates/iprob-symmetry", "crates/iprob-train", "crates/iprob-data", "crates/iprob-learning", "crates/iprob-tabular", "crates/iprob-clustering"]
 resolver = "2"
 
 [workspace.package]
