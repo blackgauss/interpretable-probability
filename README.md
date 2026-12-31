@@ -2,6 +2,8 @@
 
 [Learn from a table](docs/learning/README.md) · [Native results and limitations](docs/learning/report.md)
 
+[Discover clusters](docs/cluster/README.md) · [Geometry and limitations](docs/cluster/report.md)
+
 Probability, statistics and machine learning are usually taught and programmed as separate
 things. Here they are one: **a model is a function that turns counts into an arrow**, and every
 such model can be asked the same five questions.

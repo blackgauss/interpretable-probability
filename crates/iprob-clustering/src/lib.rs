@@ -1,4 +1,5 @@
 //! Sparse, inspectable proposals for finite empirical partitions.
+#![doc = include_str!("../README.md")]
 pub mod geometry;
 mod inspect;
 pub use inspect::components;
