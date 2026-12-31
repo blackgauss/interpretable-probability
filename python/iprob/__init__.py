@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+import warnings
 from fractions import Fraction
 from pathlib import Path
 
@@ -49,6 +50,8 @@ def _call(*args):
     )
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"native exit {result.returncode}")
+    if result.stderr.strip():
+        warnings.warn(result.stderr.strip(), UserWarning, stacklevel=3)
     return (
         result.stdout.rstrip() if args[0] == "describe" else json.loads(result.stdout)
     )
@@ -62,8 +65,14 @@ class Estimator:
         self.params = params
         self._bytes = None
 
-    def fit(self, data, target, *, validation=None):
+    def fit(
+        self, data, target, *, validation=None, weight=None, validation_weight=None
+    ):
         args = ["--regression"] if self.regression else []
+        if weight is not None:
+            args.extend(["--weight", weight])
+        if validation_weight is not None:
+            args.extend(["--validation-weight", validation_weight])
         for key, value in self.params.items():
             if key not in {
                 "depth",
@@ -99,19 +108,34 @@ class Estimator:
             file.write_bytes(self._model())
             return _call(command, file, _table(root / "data.csv", data), *args)
 
-    def predict_exact(self, data):
-        rows = self._apply("predict", data, "--exact")["predictions"]
+    def _predict(self, data, strict, *, exact=False, diagnostics=False):
+        args = []
+        if strict:
+            args.append("--strict")
+        if exact:
+            args.append("--exact")
+        if diagnostics:
+            args.append("--diagnostics")
+        return self._apply("predict", data, *args)
+
+    def diagnostics(self, data):
+        """Unseen and missing cells, their source rows and fallback behavior."""
+        return self._predict(data, False, exact=True, diagnostics=True)["diagnostics"]
+
+    def predict_exact(self, data, *, strict=False):
+        rows = self._predict(data, strict, exact=True)["predictions"]
         return [[Fraction(x) for x in row] for row in rows]
 
-    def predict_proba(self, data):
+    def predict_proba(self, data, *, strict=False):
         if self.regression:
             raise TypeError("regression returns a conditional mean")
-        return self._apply("predict", data)["predictions"]
+        return self._predict(data, strict)["predictions"]
 
-    def predict(self, data):
+    def predict(self, data, *, strict=False):
+        rows = self.predict_exact(data, strict=strict)
         if self.regression:
-            return [float(row[0]) for row in self.predict_exact(data)]
-        return [self.classes_[row.index(max(row))] for row in self.predict_exact(data)]
+            return [float(row[0]) for row in rows]
+        return [self.classes_[row.index(max(row))] for row in rows]
 
     def explain(self, data, index=0):
         return self._apply("explain", data, index)
@@ -119,9 +143,46 @@ class Estimator:
     def describe(self, data, index=0):
         return self._apply("describe", data, index)
 
-    def value_of_information(self, reference, field):
-        """Expected accuracy gain of observing field under the reference population."""
-        return Fraction(self._apply("value", reference, field)["gain"])
+    def loss(self, data, *, weight=None):
+        """Exact held-out MSE or sum of class-coordinate Brier losses."""
+        args = ["--weight", weight] if weight is not None else []
+        return Fraction(self._apply("loss", data, *args)["loss"])
+
+    def value_of_information(
+        self,
+        reference,
+        field,
+        *,
+        utility=None,
+        weight=None,
+        details=False,
+        metric="utility",
+    ):
+        """Gain over discarding the field under fitted laws. Utility is a dict with
+        classes, actions and values (class rows by action columns). Defaults to
+        accuracy. Brier reduction uses one coordinate for binary classification.
+        With details=True returns both gains, action indices and conditional laws.
+        """
+        if metric not in ("utility", "brier"):
+            raise ValueError("expected utility or brier")
+        args = [field]
+        if weight is not None:
+            args.extend(["--weight", weight])
+        if details:
+            args.append("--details")
+        with tempfile.TemporaryDirectory() as tmp:
+            if utility is not None:
+                path = Path(tmp) / "utility.json"
+                table = dict(utility)
+                if "values" not in table:
+                    raise ValueError("utility requires values")
+                table["values"] = [[str(x) for x in row] for row in table["values"]]
+                path.write_text(json.dumps(table), encoding="utf8")
+                args.extend(["--utility", path])
+            result = self._apply("value", reference, *args)
+        if details:
+            return result
+        return Fraction(result["gain" if metric == "utility" else "brier_reduction"])
 
     def simplified(self, depth):
         """Pool leaf statistics at a shallower depth without retraining."""
@@ -139,7 +200,23 @@ class Estimator:
     def representations(self):
         return json.loads(self._model())["model"]["trees"]
 
-    def learning_history(self):
+    def learning_history(self, *, details=False):
+        """Exact loss strings by default. Request details for decimal and selection marks."""
+        if details:
+            model = self.summary_["model"]
+            return {
+                "depths": self.summary_["depths"],
+                **{
+                    k: model[k]
+                    for k in (
+                        "best_loss",
+                        "selected_depth",
+                        "manual",
+                        "depth",
+                        "tolerance",
+                    )
+                },
+            }
         return self.summary_["model"]["history"]
 
     def save(self, path):
@@ -168,11 +245,68 @@ def regressor(**params):
     return Estimator(True, **params)
 
 
-def split(data, train, validation=0, *, group=None, time=None, seed=71):
-    """Return zero-based index lists. Sizes count whole blocks, not percentages."""
-    if time is not None and group is not None:
-        raise ValueError("choose one split policy")
-    mode = "time" if time is not None else "group" if group is not None else "shuffle"
+def split(
+    data,
+    train=None,
+    validation=0,
+    *,
+    group=None,
+    time=None,
+    seed=71,
+    shares=None,
+    boundaries=None,
+    weight=None,
+    report=False,
+):
+    """Partition row indices. Integer sizes count blocks. For shares use
+    shares=(0.6,0.2) or fractional train and validation. Numeric boundaries
+    start validation and test, or just test with one cut. Combined group/time
+    always reports excluded rows and realized sizes.
+    """
+    if sum(x is not None for x in (train, shares, boundaries)) != 1:
+        raise ValueError("supply exactly one of train, shares or boundaries")
+    if train is None and validation != 0:
+        raise ValueError("specify validation within shares or boundaries")
+    flags = ["--seed", seed]
+    for key, val in [("--group", group), ("--time", time), ("--weight", weight)]:
+        if val is not None:
+            flags.extend([key, val])
+    if boundaries is not None:
+        if len(boundaries) not in (1, 2):
+            raise ValueError("expected one or two boundaries")
+        mode = "boundaries"
+        train, validation = (
+            boundaries[0],
+            boundaries[1] if len(boundaries) == 2 else "-",
+        )
+    elif shares is not None:
+        mode = "shares"
+        train, validation = shares
+    elif isinstance(train, int) and isinstance(validation, int):
+        mode = "counts"
+    else:
+        if any(isinstance(x, int) and x != 0 for x in (train, validation)):
+            raise ValueError("cannot mix counts and shares")
+        mode = "shares"
     with tempfile.TemporaryDirectory() as tmp:
         path = _table(Path(tmp) / "data.csv", data)
-        return _call("split", path, mode, time or group or "-", train, validation, seed)
+        if (
+            mode == "counts"
+            and not report
+            and weight is None
+            and (group is None or time is None)
+        ):
+            kind = (
+                "time"
+                if time is not None
+                else "group"
+                if group is not None
+                else "shuffle"
+            )
+            return _call(
+                "split", path, kind, time or group or "-", train, validation, seed
+            )
+        result = _call("split-report", path, mode, train, validation, *flags)
+        if report or weight is not None or (group is not None and time is not None):
+            return result
+        return {k: result[k] for k in ("train", "validation", "test")}

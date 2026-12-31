@@ -49,6 +49,67 @@ class TestClient(unittest.TestCase):
         )
         self.assertEqual(len({data[i]["id"] for i in parts["train"]}), 2)
 
+    def test_decisions(self):
+        data = [
+            {"x": x, "copy": x, "n": w, "y": i}
+            for x, counts in enumerate([[49, 1], [43, 7]])
+            for i, w in enumerate(counts)
+        ]
+        model = iprob.classifier().fit(
+            data, "y", weight="n", validation=data, validation_weight="n"
+        )
+        u = {
+            "classes": ["1", "0"],
+            "actions": ["ignore", "act"],
+            "values": [[-9, 0], [0, -1]],
+        }
+
+        def gain(**opts):
+            return model.value_of_information(data, "copy", weight="n", **opts)
+
+        self.assertEqual(gain(), 0)
+        self.assertEqual(gain(metric="brier"), Fraction(9, 2500))
+        self.assertEqual(gain(utility=u), Fraction(1, 5))
+        details = gain(utility=u, details=True)
+        self.assertFalse(details["used_in_splits"])
+        self.assertTrue(details["laws_differ"])
+        self.assertTrue(details["improves_decision"])
+        self.assertEqual(details["optimal_actions"], [0])
+        self.assertEqual(model.learning_history(details=True)["selected_depth"], 1)
+        for invalid in [
+            {"classes": ["0", "0"]},
+            {"values": [[0], [1]]},
+            {"actions": ["a", "a"]},
+        ]:
+            with self.assertRaises(ValueError):
+                gain(utility=u | invalid)
+        self.assertEqual(model.loss(data, weight="n"), Fraction(14, 100))
+        with self.assertRaises(ValueError):
+            iprob.classifier().fit(data, "y", weight="y")
+
+    def test_unknown(self):
+        model = iprob.classifier(min_leaf=1).fit(
+            [{"app": "x", "y": 0}, {"app": "y", "y": 1}], "y"
+        )
+        row = {"app": "z"}
+        with self.assertWarnsRegex(UserWarning, "unseen"):
+            self.assertEqual(model.predict(row), ["1"])
+        with self.assertWarns(UserWarning):
+            self.assertEqual(model.diagnostics(row)[0]["field"], "app")
+        with self.assertRaises(ValueError):
+            model.predict(row, strict=True)
+        self.assertIn("app is not x", model.describe(row))
+
+    def test_splits(self):
+        data = [{"g": x, "t": i} for i, x in enumerate("aabbacddae")]
+        kw = {"group": "g", "time": "t"}
+        result = iprob.split(data, 0.4, 0.3, **kw)
+        self.assertEqual(result, iprob.split(data, boundaries=(4, 7), **kw))
+        self.assertEqual(result["excluded"], [4, 7, 8])
+        self.assertEqual(result["test"], [9])
+        with self.assertRaises(ValueError):
+            iprob.split(data, 1, 0.2, **kw)
+
     def test_bad_schema(self):
         with self.assertRaises(ValueError):
             iprob.classifier().fit([{"a": "a"}], "label")
