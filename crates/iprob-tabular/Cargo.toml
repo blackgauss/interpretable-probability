@@ -1,0 +1,14 @@
+[package]
+name = "iprob-tabular"
+description = "Train and inspect finite empirical predictors"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+iprob = { path = "../iprob" }
+iprob-data = { path = "../iprob-data" }
+iprob-learning = { path = "../iprob-learning" }
+iprob-train = { path = "../iprob-train" }
+serde_json.workspace = true
