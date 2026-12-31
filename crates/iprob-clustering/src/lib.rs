@@ -4,6 +4,9 @@ pub mod geometry;
 mod inspect;
 pub use inspect::components;
 mod archive;
+mod density;
+mod validation;
+pub use validation::Evaluation;
 mod ridge;
 mod search;
 use geometry::{Edge, Geometry};
@@ -85,6 +88,7 @@ pub struct Cluster {
     chosen: usize,
     decision: String,
     distances: Option<Vec<Vec<f64>>>,
+    evaluated: Option<validation::Record>,
     updates: Vec<(usize, usize, bool, String)>,
 }
 impl Cluster {
@@ -143,6 +147,7 @@ impl Cluster {
             chosen,
             distances: None,
             decision: String::new(),
+            evaluated: None,
             updates: vec![],
         })
     }
@@ -184,12 +189,11 @@ impl Cluster {
         if self.points.is_empty() {
             return Err("precomputed distances have no coordinate extension".into());
         }
-        Ok(
-            geometry::nearest(&self.points, queries, self.cfg.max_checks)?
-                .iter()
-                .map(|&(i, _)| self.assignments()[i])
-                .collect(),
-        )
+        Ok(self
+            .route(queries)?
+            .iter()
+            .map(|&(i, _)| self.assignments()[i])
+            .collect())
     }
 }
 impl Cluster {

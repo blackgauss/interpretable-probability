@@ -1,9 +1,9 @@
-use iprob_clustering::{Cluster, Config};
+use iprob_clustering::{Cluster, Config, Evaluation};
 use iprob_data::{number, Dataset};
 use serde_json::{json, Value};
 use std::{fs, io::Write};
 type Result<T> = std::result::Result<T, String>;
-const HELP:&str="iprob-clustering fit TABLE.csv [--weight NAME] [--k N] [--scales N] [--max-checks N] [--no-ridge] [--save MODEL] [--test TABLE.csv] [--details]
+const HELP:&str="iprob-clustering fit TABLE.csv [--evaluate POLICY [--raw] [--pilot] [--budget N] [--folds IDS.json]] [--weight NAME] [--k N] [--scales N] [--max-checks N] [--no-ridge] [--save MODEL] [--test TABLE.csv] [--details]
 iprob-clustering inspect MODEL [--details] [--test TABLE.csv] [--row I] [--pair I J]
 iprob-clustering inspect MODEL [--select NAME | --simplify NAME | --observe I J same|different RELIABILITY] [--save NEW_MODEL]";
 fn csv(path: &str) -> Result<Dataset> {
@@ -39,6 +39,9 @@ fn run() -> Result<Value> {
     let mut config = Config::default();
     let (mut save, mut weight, mut test, mut pair, mut row, mut select, mut observation) =
         (None, None, None, None, None, None, None);
+    let mut opt = Evaluation::default();
+    let mut evaluate = false;
+    let mut extra = false;
     let mut details = false;
     let mut configuring = false;
     while let Some(k) = a.next() {
@@ -54,7 +57,19 @@ fn run() -> Result<Value> {
             k.as_str(),
             "--weight" | "--k" | "--scales" | "--no-ridge" | "--max-checks"
         );
+        extra |= matches!(k.as_str(), "--pilot" | "--raw" | "--folds" | "--budget");
         match k.as_str() {
+            "--evaluate" => {
+                evaluate = true;
+                opt.policy = next()?
+            }
+            "--pilot" => opt.pilot = true,
+            "--raw" => opt.raw = true,
+            "--budget" => opt.budget = parse(next()?)?,
+            "--folds" => {
+                opt.folds = serde_json::from_slice(&fs::read(next()?).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?
+            }
             "--details" => details = true,
             "--test" => test = Some(next()?),
             "--save" => save = Some(next()?),
@@ -81,6 +96,9 @@ fn run() -> Result<Value> {
             _ => return Err(format!("unexpected option {k}")),
         }
     }
+    if extra && !evaluate || evaluate && cmd != "fit" {
+        return Err("use evaluation options with fit --evaluate POLICY".into());
+    }
     let (mut m, names) = match cmd.as_str() {
         "fit" => {
             let d = csv(&input)?;
@@ -96,7 +114,15 @@ fn run() -> Result<Value> {
                         .weights(Some(&name))
                 })
                 .transpose()?;
-            (Cluster::fit(values(&d, &names)?, w, config)?, names)
+            let x = values(&d, &names)?;
+            (
+                if evaluate {
+                    Cluster::fit_evaluated(x, w, config, opt)?
+                } else {
+                    Cluster::fit(x, w, config)?
+                },
+                names,
+            )
         }
         "inspect" if !configuring => {
             let v: Value = serde_json::from_slice(&fs::read(input).map_err(|e| e.to_string())?)
@@ -128,11 +154,26 @@ fn run() -> Result<Value> {
             m.select(&name)?
         }
     }
-    let pred = test
-        .map(|path| m.predict(&values(&csv(&path)?, &names)?))
+    let query = test
+        .map(|path| values(&csv(&path)?, &names))
         .transpose()?
         .unwrap_or_default();
+    let idx = if query.is_empty() {
+        vec![]
+    } else {
+        m.route(&query)?
+    };
+    let pred: Vec<_> = idx.iter().map(|(i, _)| m.assignments()[*i]).collect();
     let mut out = m.summary();
+    if let Some(report) = m.report() {
+        out["evaluation"] = report.clone();
+        if !query.is_empty() {
+            for c in m.candidates() {
+                out["candidate_predictions"][&c.name] =
+                    json!(idx.iter().map(|(i, _)| c.labels[*i]).collect::<Vec<_>>());
+            }
+        }
+    }
     out["features"] = json!(names);
     out["assignments"] = json!(m.assignments());
     out["candidates"] = json!(m.candidates());

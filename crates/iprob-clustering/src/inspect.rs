@@ -195,7 +195,9 @@ impl Cluster {
         let totals = self.masses();
         let mut out = vec![vec![0.; self.points.first().map_or(0, Vec::len)]; totals.len()];
         for ((row, &g), w) in self
-            .points
+            .evaluated
+            .as_ref()
+            .map_or(&self.points, |e| &e.raw)
             .iter()
             .zip(self.assignments())
             .zip(&self.weights)
@@ -350,6 +352,7 @@ impl Cluster {
         let reason=match self.status(){
             "unsupported"=>"No proposed split beat the one-block score. A connected shape may still have structure.",
             "ambiguous"=>"Another partition is within 0.04 score units. Inspect alternatives.",
+            "evaluated"=>"Experimental policy applied. See evaluation report for original choice and reasoning.",
             "manual"=>"The user selected a retained partition.",
             "updated"=>"External pair evidence changed the competition. Scores describe the original proposals.",
             _=>"A split beat the one-block score under the configured geometry."

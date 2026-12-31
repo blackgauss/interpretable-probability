@@ -6,6 +6,8 @@ use super::*;
 #[serde(deny_unknown_fields)]
 struct Archive {
     version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evaluation: Option<(Evaluation, serde_json::Value)>,
     config: Config,
     points: Vec<Vec<f64>>,
     distances: Option<Vec<Vec<f64>>>,
@@ -21,9 +23,22 @@ impl Cluster {
     /// requires rebuilding the deterministic geometry on compatible hardware.
     pub fn save(&self) -> Result<Vec<u8>> {
         let record = Archive {
-            version: "iprob-clustering/1".into(),
+            version: if self.evaluated.is_some() {
+                "iprob-clustering/2"
+            } else {
+                "iprob-clustering/1"
+            }
+            .into(),
+            evaluation: self
+                .evaluated
+                .as_ref()
+                .map(|e| (e.options.clone(), e.report.clone())),
             config: self.cfg.clone(),
-            points: self.points.clone(),
+            points: self
+                .evaluated
+                .as_ref()
+                .map_or(&self.points, |e| &e.raw)
+                .clone(),
             distances: self.distances.clone(),
             masses: self.weights.iter().map(Q::to_string).collect(),
             updates: self.updates.clone(),
@@ -40,7 +55,14 @@ impl Cluster {
     }
     pub fn load(bytes: &[u8]) -> Result<Self> {
         let record: Archive = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        if record.version != "iprob-clustering/1" || record.updates.len() > 256 {
+        if record.version
+            != if record.evaluation.is_some() {
+                "iprob-clustering/2"
+            } else {
+                "iprob-clustering/1"
+            }
+            || record.updates.len() > 256
+        {
             return Err("invalid record version or update count".into());
         }
         let w = Some(
@@ -50,7 +72,16 @@ impl Cluster {
                 .map(|s| iprob_data::number(s))
                 .collect::<Result<_>>()?,
         );
-        let mut result = if let Some(d) = record.distances {
+        let mut result = if let Some((opts, report)) = record.evaluation {
+            if record.distances.is_some() {
+                return Err("multiple sources".into());
+            }
+            let m = Self::fit_evaluated(record.points, w, record.config, opts)?;
+            if m.report() != Some(&report) {
+                return Err("evaluation differs on replay".into());
+            }
+            m
+        } else if let Some(d) = record.distances {
             if !record.points.is_empty() {
                 return Err("multiple sources".into());
             }
