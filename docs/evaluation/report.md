@@ -2,7 +2,7 @@
 
 **Keep the current defaults.** The strongest result is that we can change the question, compare fitted observations and inspect the cost of preserving their answers. The evidence for a general automatic clustering policy is much weaker.
 
-[Run the examples](README.md) · [Original plan](../learning/representation-evaluation-goal.md) · [Audit and frozen protocol](audit.md)
+[Run the examples](README.md) · [Audit and frozen protocol](audit.md)
 
 ## 1. What earned reuse?
 
