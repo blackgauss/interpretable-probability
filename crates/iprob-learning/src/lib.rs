@@ -4,10 +4,11 @@
 //! describe a randomized predictor, not a posterior on model truth.
 //! See README.md for the selection protocol, disclosure and limitations.
 
+pub mod evaluation;
 use iprob::{rat_zero, Arrow, Information, Rational as Q, Space};
 use iprob_train::{
-    models::{decision_tree::DecisionTree, Model as Fit},
-    parse_rational, rat_usize as r, rationals_value as qs, Data, FitInput, Params,
+    models::decision_tree::DecisionTree, parse_rational, rat_usize as r, rationals_value as qs,
+    Data, FitInput, Params,
 };
 use rand::{seq::SliceRandom, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -89,6 +90,7 @@ struct Split {
 struct Node {
     id: usize,
     n: usize,
+    mass: Q,
     rows: Vec<usize>,
     sum: Vec<Q>,
     prediction: Vec<Q>,
@@ -117,6 +119,7 @@ impl Node {
         Self {
             id: 0,
             n: 0,
+            mass: rat_zero(),
             rows: vec![],
             sum: vec![rat_zero(); k],
             prediction: vec![],
@@ -150,27 +153,35 @@ impl Node {
         if let Some(s) = &self.split {
             let [l, h] = s.children.as_ref();
             self.n = l.n + h.n;
+            self.mass = &l.mass + &h.mass;
             self.sum = l.sum.iter().zip(&h.sum).map(|(a, b)| a + b).collect();
         }
         self.prediction = self
             .sum
             .iter()
             .zip(prior)
-            .map(|(a, b)| (a + b * r(weight)) / (r(self.n) + r(weight)))
+            .map(|(a, b)| (a + b * r(weight)) / (&self.mass + r(weight)))
             .collect();
     }
-    fn aggregate(&mut self, task: Task, y: &[Q], prior: &[Q], weight: usize) -> Result<()> {
+    fn aggregate(
+        &mut self,
+        task: Task,
+        y: &[Q],
+        weights: Option<&[Q]>,
+        prior: &[Q],
+        weight: usize,
+    ) -> Result<()> {
         if let Some(s) = &mut self.split {
             for child in s.children.iter_mut() {
-                child.aggregate(task, y, prior, weight)?
+                child.aggregate(task, y, weights, prior, weight)?
             }
         } else {
+            self.mass = weights.map_or_else(
+                || r(self.rows.len()),
+                |w| self.rows.iter().map(|&i| &w[i]).sum(),
+            );
             for &i in &self.rows {
-                self.sum[task.class(&y[i])?] += if task == Task::Regression {
-                    y[i].clone()
-                } else {
-                    r(1)
-                }
+                self.sum[task.class(&y[i])?] += contribution(task, &y[i], weights.map(|w| &w[i]));
             }
         }
         self.compute(prior, weight);
@@ -229,11 +240,12 @@ impl Node {
         task: Task,
         prior: &[Q],
         weight: usize,
+        weights: Option<&[Q]>,
         seen: &mut BTreeSet<usize>,
     ) -> Result<()> {
         if let Some(s) = &mut self.split {
             for (j, key) in ["left", "right"].iter().enumerate() {
-                s.children[j].evidence(&t[*key], task, prior, weight, seen)?
+                s.children[j].evidence(&t[*key], task, prior, weight, weights, seen)?
             }
         } else {
             if t.get("feature").is_some() || index(&t["leaf"])? != self.id {
@@ -243,10 +255,25 @@ impl Node {
             if self.rows.is_empty() || self.rows.iter().any(|&i| !seen.insert(i)) {
                 return Err("missing or duplicate support".into());
             }
+            self.mass = if let Some(w) = weights {
+                let mut m = rat_zero();
+                for &i in &self.rows {
+                    m += w
+                        .get(i)
+                        .filter(|v| **v > rat_zero())
+                        .ok_or("unsupported row")?;
+                }
+                m
+            } else {
+                r(self.rows.len())
+            };
             self.sum = vector(&t["sum"], task.width())?;
             if task != Task::Regression
-                && (self.sum.iter().any(|q| !q.is_integer() || q < &rat_zero())
-                    || self.sum.iter().sum::<Q>() != r(self.rows.len()))
+                && (self
+                    .sum
+                    .iter()
+                    .any(|q| (weights.is_none() && !q.is_integer()) || q < &rat_zero())
+                    || self.sum.iter().sum::<Q>() != self.mass)
             {
                 return Err("invalid empirical counts".into());
             }
@@ -268,6 +295,10 @@ pub struct Model {
     weight: usize,
     depth: usize,
     history: Vec<Q>,
+    masses: Option<Vec<Q>>,
+    selected_depth: Option<usize>,
+    tolerance: Option<Q>,
+    manual: Option<bool>,
 }
 
 fn check_names(names: &[String]) -> Result<()> {
@@ -279,14 +310,27 @@ fn check_names(names: &[String]) -> Result<()> {
     }
     Ok(())
 }
-fn check_data(x: &Rows, y: &[Q], task: Task, p: usize) -> Result<()> {
+fn contribution(task: Task, y: &Q, w: Option<&Q>) -> Q {
+    match (task, w) {
+        (Task::Regression, Some(weight)) => y * weight,
+        (Task::Regression, None) => y.clone(),
+        (_, Some(weight)) => weight.clone(),
+        (_, None) => r(1),
+    }
+}
+/// Indexed validation observations, targets and optional raw masses.
+pub type WeightedValidation<'a> = (&'a [Vec<Q>], &'a [Q], Option<&'a [Q]>);
+fn check_data(x: &Rows, y: &[Q], weights: Option<&[Q]>, task: Task, p: usize) -> Result<Q> {
     if x.is_empty() || x.len() != y.len() || x.iter().any(|row| row.len() != p) {
         return Err("inconsistent or empty rows".into());
     }
-    for v in y {
-        task.class(v)?;
+    let total = evaluation::total(y.len(), weights)?;
+    for (i, v) in y.iter().enumerate() {
+        if weights.is_none_or(|w| w[i] > rat_zero()) {
+            task.class(v)?;
+        }
     }
-    Ok(())
+    Ok(total)
 }
 
 impl Model {
@@ -299,11 +343,33 @@ impl Model {
         task: Task,
         config: Config,
     ) -> Result<Self> {
+        Self::fit_weighted(
+            names,
+            x,
+            y,
+            None,
+            validation.map(|(v, t)| (v, t, None)),
+            task,
+            config,
+        )
+    }
+    /// Fit with raw masses aligned to the original rows. A mass of three is
+    /// equivalent to three repeated observations. Leaf thresholds and prior
+    /// weights use the same units. Validation has its own independent masses.
+    pub fn fit_weighted(
+        names: Vec<String>,
+        x: &Rows,
+        y: &[Q],
+        weights: Option<&[Q]>,
+        validation: Option<WeightedValidation<'_>>,
+        task: Task,
+        config: Config,
+    ) -> Result<Self> {
         check_names(&names)?;
         task.check()?;
-        check_data(x, y, task, names.len())?;
-        if let Some((v, l)) = validation {
-            check_data(v, l, task, names.len())?
+        let total = check_data(x, y, weights, task, names.len())?;
+        if let Some((v, l, vw)) = validation {
+            check_data(v, l, vw, task, names.len())?;
         }
         let k = task.width();
         let passes = if k > 2 { k } else { 1 };
@@ -316,11 +382,14 @@ impl Model {
             return Err("invalid budget (depth <= 32, 1..1024 total trees, positive leaf size, nonnegative tolerance)".into());
         }
         let mut prior = vec![rat_zero(); k];
-        for v in y {
-            prior[task.class(v)?] += if k == 1 { v.clone() } else { r(1) }
+        for (i, v) in y.iter().enumerate() {
+            if weights.is_some_and(|w| w[i] == rat_zero()) {
+                continue;
+            }
+            prior[task.class(v)?] += contribution(task, v, weights.map(|w| &w[i]));
         }
         for a in &mut prior {
-            *a /= r(x.len())
+            *a /= &total
         }
         let mut rng = ChaCha8Rng::seed_from_u64(config.seed);
         let mut trees = vec![];
@@ -352,12 +421,15 @@ impl Model {
                     max_depth: config.max_depth,
                     min_leaf: config.min_leaf,
                 };
-                let fitted = DecisionTree::fit(&params, &input).map_err(|e| e.to_string())?;
+                let fitted = DecisionTree::fit_weighted(&params, &input, weights)
+                    .map_err(|e| e.to_string())?;
                 let mut root = Node::topology(&fitted.structure(), &cols, k, config.max_depth)?;
                 for (i, row) in x.iter().enumerate() {
-                    root.insert(row, i)
+                    if weights.is_none_or(|w| w[i] > rat_zero()) {
+                        root.insert(row, i)
+                    }
                 }
-                root.aggregate(task, y, &prior, config.prior_weight)?;
+                root.aggregate(task, y, weights, &prior, config.prior_weight)?;
                 trees.push(root);
             }
         }
@@ -369,32 +441,19 @@ impl Model {
             weight: config.prior_weight,
             depth: config.max_depth,
             history: vec![],
+            masses: weights.map(|w| w.to_vec()),
+            selected_depth: None,
+            tolerance: validation.map(|_| config.tolerance.clone()),
+            manual: Some(false),
         };
-        if let Some((v, l)) = validation {
+        if let Some((v, l, vw)) = validation {
             for d in 0..=config.max_depth {
-                let mut losses = Vec::with_capacity(v.len());
-                for (row, t) in v.iter().zip(l) {
-                    let class = task.class(t)?;
-                    let mut loss = rat_zero();
-                    for (j, p) in m.at_depth(row, d).iter().enumerate() {
-                        let err = if k == 1 {
-                            p - t
-                        } else {
-                            p - r(usize::from(j == class))
-                        };
-                        loss += &err * &err;
-                    }
-                    losses.push(loss);
-                }
-                // Balanced summation avoids adding each term to a progressively
-                // larger denominator. It never changes rational arithmetic.
-                while losses.len() > 1 {
-                    losses = losses.chunks(2).map(|chunk| chunk.iter().sum()).collect();
-                }
-                m.history.push(losses.pop().unwrap() / r(v.len()));
+                let loss = evaluation::score_by(task, l, vw, |i| m.at_depth(&v[i], d))?;
+                m.history.push(loss);
             }
             let limit = m.history.iter().min().unwrap() + config.tolerance;
             m.depth = m.history.iter().position(|q| q <= &limit).unwrap();
+            m.selected_depth = Some(m.depth);
         }
         for tree in &mut m.trees {
             tree.prune(m.depth, &mut 0)
@@ -434,6 +493,7 @@ impl Model {
         }
         let mut out = self.clone();
         out.depth = depth;
+        out.manual = Some(true);
         for tree in &mut out.trees {
             tree.prune(depth, &mut 0)
         }
@@ -447,6 +507,15 @@ impl Model {
             .iter()
             .map(|t| t.visit(row, self.depth, |_, _, _| {}).prediction.clone())
             .collect())
+    }
+    /// True when at least one retained split uses this encoded column.
+    pub fn uses_column(&self, column: usize) -> bool {
+        fn used(node: &Node, j: usize) -> bool {
+            node.split
+                .as_ref()
+                .is_some_and(|s| s.feature == j || s.children.iter().any(|c| used(c, j)))
+        }
+        self.trees.iter().any(|n| used(n, column))
     }
     pub fn names(&self) -> &[String] {
         &self.names
@@ -490,7 +559,8 @@ impl Model {
         let components:Vec<_>=self.trees.iter().map(|t|{
             let mut path=vec![];
             let leaf=t.visit(row,self.depth,|j,h,gt|path.push(json!({"feature":self.names[j],"column":j,"value":row[j].to_string(),"operator":if gt{">"}else{"<="},"threshold":h.to_string()})));
-            json!({"path":path,"leaf":leaf.id,"rows":leaf.rows,"n":leaf.n,"sum":qs(&leaf.sum),"prediction":qs(&leaf.prediction),"excluded":t.n-leaf.n})
+            let row_weights:Vec<_>=leaf.rows.iter().map(|&i|self.masses.as_ref().map_or_else(||"1".to_string(),|w|w[i].to_string())).collect();
+            json!({"mass":leaf.mass.to_string(),"row_weights":row_weights,"excluded_mass":(&t.mass-&leaf.mass).to_string(),"path":path,"leaf":leaf.id,"rows":leaf.rows,"n":leaf.n,"sum":qs(&leaf.sum),"prediction":qs(&leaf.prediction),"excluded":t.n-leaf.n})
         }).collect();
         Ok(
             json!({"components":components,"weight":(r(1)/r(self.trees.len())).to_string(),"prior":qs(&self.prior),"prior_weight":self.weight,"prediction":qs(&self.predict(row)?)}),
@@ -502,11 +572,12 @@ impl Model {
                 .as_ref()
                 .map_or(1, |s| s.children.iter().map(leaves).sum())
         }
-        json!({"depth":self.depth,"trees":self.trees.len(),"leaves":self.trees.iter().map(leaves).sum::<usize>(),"training_rows":self.trees[0].n,"history":qs(&self.history),"prior":qs(&self.prior),"prior_weight":self.weight})
+        json!({"training_mass":self.trees[0].mass.to_string(),"manual":self.manual,"tolerance":self.tolerance.as_ref().map(Q::to_string),"selected_depth":self.selected_depth,"best_loss":self.history.iter().min().map(Q::to_string),"depth":self.depth,"trees":self.trees.len(),"leaves":self.trees.iter().map(leaves).sum::<usize>(),"training_rows":self.trees[0].n,"history":qs(&self.history),"prior":qs(&self.prior),"prior_weight":self.weight})
     }
     pub fn to_value(&self) -> Value {
         let mut v = self.summary();
-        v["format"] = json!("iprob-learning/1");
+        v["format"] = json!("iprob-learning/2");
+        v["masses"] = json!(self.masses.as_deref().map(qs));
         v["names"] = json!(self.names);
         v["outputs"] = json!(self.task.width());
         v["trees"] = Value::Array(self.trees.iter().map(Node::encode).collect());
@@ -515,7 +586,8 @@ impl Model {
     /// Check internal shape, evidence coverage, leaf rates and priors.
     /// This cannot certify provenance without the original training rows.
     pub fn from_value(v: &Value) -> Result<Self> {
-        if v["format"] != "iprob-learning/1" {
+        let legacy = v["format"] == "iprob-learning/1";
+        if !legacy && v["format"] != "iprob-learning/2" {
             return Err("unknown model format".into());
         }
         let names: Vec<String> =
@@ -546,7 +618,52 @@ impl Model {
         {
             return Err("invalid history".into());
         }
+        if !legacy
+            && (v.get("best_loss") != Some(&json!(history.iter().min().map(Q::to_string)))
+                || ["manual", "selected_depth", "tolerance"]
+                    .iter()
+                    .any(|key| v.get(*key).is_none()))
+        {
+            return Err("invalid selection metadata".into());
+        }
         let n = index(&v["training_rows"])?;
+        let masses = if legacy || v.get("masses") == Some(&Value::Null) {
+            None
+        } else {
+            let raw = v["masses"].as_array().ok_or("expected masses")?;
+            let w = vector(&v["masses"], raw.len())?;
+            evaluation::total(w.len(), Some(&w))?;
+            if w.iter().filter(|a| **a > rat_zero()).count() != n {
+                return Err("invalid active support".into());
+            }
+            Some(w)
+        };
+        let manual = if legacy || v["manual"].is_null() {
+            None
+        } else {
+            Some(v["manual"].as_bool().ok_or("invalid simplification flag")?)
+        };
+        let (tolerance, selected_depth) = if legacy || v["tolerance"].is_null() {
+            if !legacy
+                && (!v["selected_depth"].is_null()
+                    || (!history.is_empty() && manual == Some(false)))
+            {
+                return Err("unexpected selection".into());
+            }
+            (None, None)
+        } else {
+            let tol = rational(&v["tolerance"])?;
+            let selected = index(&v["selected_depth"])?;
+            let limit = history.iter().min().ok_or("missing validation history")? + &tol;
+            if tol < rat_zero()
+                || history.iter().position(|q| q <= &limit) != Some(selected)
+                || depth > selected
+                || (manual != Some(true) && depth != selected)
+            {
+                return Err("inconsistent depth selection".into());
+            }
+            (Some(tol), Some(selected))
+        };
         let mut trees = vec![];
         let cols: Vec<_> = (0..names.len()).collect();
         let mut leaves = 0;
@@ -560,8 +677,14 @@ impl Model {
             node.prune(depth, &mut count);
             leaves += count;
             let mut seen = BTreeSet::new();
-            node.evidence(t, task, &prior, weight, &mut seen)?;
-            if seen.len() != n || seen.last().is_none_or(|i| *i >= n) || node.prediction != prior {
+            node.evidence(t, task, &prior, weight, masses.as_deref(), &mut seen)?;
+            if !legacy && rational(&v["training_mass"])? != node.mass {
+                return Err("invalid mass".into());
+            }
+            if seen.len() != n
+                || (masses.is_none() && seen.last().is_none_or(|i| *i >= n))
+                || node.prediction != prior
+            {
                 return Err("invalid row coverage or prior".into());
             }
             trees.push(node)
@@ -577,6 +700,10 @@ impl Model {
             weight,
             depth,
             history,
+            masses,
+            manual,
+            selected_depth,
+            tolerance,
         })
     }
 }

@@ -35,9 +35,9 @@ assert_eq!(plain.predict(&[r(4)]).unwrap()[1],r(1)/r(2));
   For more than two classes, each slot fits one partition for each one-versus-rest
   indicator. All partitions estimate full class vectors, so no score normalization
   or class ordering assumption is required. Regression predicts the mean.
-* Each component returns (sum + prior_weight × global mean) / (n + prior_weight).
+* Each component returns (sum + prior_weight × global mean) / (mass + prior_weight).
   A nonzero prior_weight is fixed shrinkage, not an inferred Bayesian posterior.
-  Sums for classification are counts. The returned prediction averages these
+  Sums for classification are class masses. The returned prediction averages these
   estimates equally. Model::alternatives returns each component estimate.
 * A validation run grows each maximal tree once, then evaluates prefix cuts
   using aggregated statistics. Model::simplified prunes to an earlier cut.
@@ -53,5 +53,33 @@ assert_eq!(plain.predict(&[r(4)]).unwrap()[1],r(1)/r(2));
 * Per-tree support storage is linear in observed rows. Split search and
   temporary dense matrices can still be expensive on wide or sparse data.
   Exact rational losses can grow large. The implementation sums row errors
-  pairwise. No floating point is substituted. Raw sampled rows must have
-  equal weight. Missing values need an upstream encoding.
+  pairwise. No floating point is substituted. Missing values need an upstream encoding.
+
+## Raw masses
+
+```rust
+use iprob::rat_int as r;
+use iprob_learning::{Config,Model,Task};
+let x = [vec![r(0)],vec![r(1)]];
+let y = [r(0),r(1)];
+let weights = [r(2),r(6)];
+let m = Model::fit_weighted(vec!["x".into()], &x, &y, Some(&weights),
+    Some((&x,&y,None)), Task::Classification(2),
+    Config { min_leaf: 2, ..Config::default() }).unwrap();
+assert_eq!(m.simplified(0).unwrap().predict(&x[0]).unwrap()[1], r(3)/r(4));
+```
+
+The example reuses rows only to demonstrate the interface. For model selection
+supply separate validation observations with their own aligned optional weights.
+A mass of zero leaves the original row offset available but contributes nothing
+to thresholds, statistics, or supporting IDs. `training_rows` counts positive
+rows and `training_mass` totals their masses. The serialized model stores raw
+masses once for the entire ensemble. Leaf evidence lists aligned `rows` and
+`row_weights`. Unweighted fits use unit mass and omit the stored vector.
+
+At fixed data splits integer mass reproduces row replication, including
+minimum child mass and prior shrinkage. Fractions contribute in the same
+units, so rescaling weights can change the tree and shrinkage. Validation
+divides weighted loss by total validation mass. The selected depth, tolerance,
+best loss and manual simplification flag are available in the model summary.
+Version 1 files can be loaded with unknown selection metadata left null.
