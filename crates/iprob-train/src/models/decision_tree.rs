@@ -19,6 +19,14 @@ pub struct FittedTree {
     root: Node,
 }
 
+impl FittedTree {
+    /// Root in the same exact wire format as the training response.
+    /// Use when the caller will route its own rows and needs no training predictions.
+    pub fn structure(&self) -> Value {
+        self.root.to_value()
+    }
+}
+
 enum Node {
     Leaf {
         rows: Vec<usize>,
@@ -494,7 +502,7 @@ impl Model for DecisionTree {
             .map(|row| evaluate(row))
             .collect::<Result<Vec<_>>>()?;
         Ok(ModelFit {
-            fitted: json!({ "tree": fitted.root.to_value() }),
+            fitted: json!({ "tree": fitted.structure() }),
             predictions,
             evaluation,
         })
