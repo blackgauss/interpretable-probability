@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wine • evidence explorer</title>
+<style>
+body{background:#f1f5f6;color:#17314a;font:16px/1.5 system-ui;margin:4% auto;width:min(93%,900px)}
+h1{font: bold 2.2rem/1.2 Georgia;margin:0}small{color:#425e74}section{background:white;border-radius:12px;padding:22px;margin:18px 0}
+input{width:100%;accent-color:#007965}output,b{color:#006857}output{font-size:1.45rem;font-weight:700}
+details{border-bottom:1px solid #dce5ea;padding:12px 0}summary{cursor:pointer}
+.line{display:grid;grid-template-columns:1fr 3fr 1fr;gap:.7em;align-items:center}
+.track{height:14px;background:#e8f1f1;border-radius:3px}.bar{height:100%;background:#087c70;border-radius:3px}
+ul{font-size:15px;color:#355165}li{padding:3px}strong{font-weight:500}a{color:#006857}
+</style>
+<small>IPROB &nbsp; / &nbsp; UCI RED WINE &nbsp; / &nbsp; FIRST HELD-OUT ROW, FOLD 1</small>
+<h1>What changes when the trees get shorter?</h1>
+<p>The wine scored at least 6. The model only saw its measurements. Move the depth slider to see which training groups supported its estimate.</p>
+<section>
+<label for="depth">Maximum depth &nbsp; <b id="d"></b></label><input type="range" id="depth" min="0" max="5" step="1" value="5">
+<output id="prob"></output> predicted chance of quality ≥ 6 <br><small id="note"></small>
+</section>
+<section><b>Positive wines among all matching training rows</b><br>
+<small>Expand a tree to inspect the actual comparisons. Each tree receives one sixth of the weight.</small>
+<div id="groups"></div></section>
+<small>Thresholds are displayed as decimals. The mean is computed as an exact fraction. Training groups can overlap. These estimates describe associations. Pruning can change the answer. Data from <a href="https://doi.org/10.24432/C56S3T">Cortez et al.</a></small>
+<script>
+const cuts=[[6, "684/1279", 0.5347928068803753, [[[], 684, 1279], [[], 684, 1279], [[], 684, 1279], [[], 684, 1279], [[], 684, 1279], [[], 684, 1279]]], [12, "4263655/11195856", 0.3808243871661086, [[[["alcohol", 9.8, "<=", 10.25]], 229, 672], [[["alcohol", 9.8, "<=", 10.25]], 229, 672], [[["alcohol", 9.8, "<=", 10.25]], 229, 672], [[["sulphates", 0.58, "<=", 0.585]], 170, 493], [[["alcohol", 9.8, "<=", 10.25]], 229, 672], [[["total sulfur dioxide", 60.0, "<=", 95.5]], 663, 1149]]], [24, "370687469/707908992", 0.5236371810347057, [[[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575]], 170, 384], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575]], 170, 384], [[["alcohol", 9.8, "<=", 10.25], ["total sulfur dioxide", 60.0, "<=", 98.5]], 223, 581], [[["sulphates", 0.58, "<=", 0.585], ["volatile acidity", 0.28, "<=", 0.365]], 41, 57], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575]], 170, 384], [[["total sulfur dioxide", 60.0, "<=", 95.5], ["citric acid", 0.56, ">", 0.295]], 356, 501]]], [47, "71645339/142788945", 0.501756904219721, [[[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["volatile acidity", 0.28, "<=", 0.6525]], 156, 310], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["total sulfur dioxide", 60.0, ">", 50.5]], 47, 169], [[["alcohol", 9.8, "<=", 10.25], ["total sulfur dioxide", 60.0, "<=", 98.5], ["fixed acidity", 11.2, ">", 10.05]], 46, 79], [[["sulphates", 0.58, "<=", 0.585], ["volatile acidity", 0.28, "<=", 0.365], ["total sulfur dioxide", 60.0, ">", 31.5]], 17, 31], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["volatile acidity", 0.28, "<=", 0.6525]], 156, 310], [[["total sulfur dioxide", 60.0, "<=", 95.5], ["citric acid", 0.56, ">", 0.295], ["density", 0.998, ">", 0.99688]], 178, 299]]], [89, "28263131/60576480", 0.4665693846852772, [[[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["volatile acidity", 0.28, "<=", 0.6525], ["volatile acidity", 0.28, ">", 0.265]], 141, 295], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["total sulfur dioxide", 60.0, ">", 50.5], ["total sulfur dioxide", 60.0, "<=", 95.5]], 43, 120], [[["alcohol", 9.8, "<=", 10.25], ["total sulfur dioxide", 60.0, "<=", 98.5], ["fixed acidity", 11.2, ">", 10.05], ["fixed acidity", 11.2, "<=", 12.55]], 32, 62], [[["sulphates", 0.58, "<=", 0.585], ["volatile acidity", 0.28, "<=", 0.365], ["total sulfur dioxide", 60.0, ">", 31.5], ["density", 0.998, ">", 0.99565]], 5, 16], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["volatile acidity", 0.28, "<=", 0.6525], ["volatile acidity", 0.28, ">", 0.265]], 141, 295], [[["total sulfur dioxide", 60.0, "<=", 95.5], ["citric acid", 0.56, ">", 0.295], ["density", 0.998, ">", 0.99688], ["total sulfur dioxide", 60.0, "<=", 61.0]], 151, 230]]], [146, "936667/2023680", 0.46285331672991775, [[[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["volatile acidity", 0.28, "<=", 0.6525], ["volatile acidity", 0.28, ">", 0.265], ["free sulfur dioxide", 17.0, "<=", 26.5]], 130, 248], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["total sulfur dioxide", 60.0, ">", 50.5], ["total sulfur dioxide", 60.0, "<=", 95.5], ["volatile acidity", 0.28, "<=", 0.6325]], 39, 85], [[["alcohol", 9.8, "<=", 10.25], ["total sulfur dioxide", 60.0, "<=", 98.5], ["fixed acidity", 11.2, ">", 10.05], ["fixed acidity", 11.2, "<=", 12.55], ["citric acid", 0.56, ">", 0.485]], 12, 31], [[["sulphates", 0.58, "<=", 0.585], ["volatile acidity", 0.28, "<=", 0.365], ["total sulfur dioxide", 60.0, ">", 31.5], ["density", 0.998, ">", 0.99565]], 5, 16], [[["alcohol", 9.8, "<=", 10.25], ["sulphates", 0.58, ">", 0.575], ["volatile acidity", 0.28, "<=", 0.6525], ["volatile acidity", 0.28, ">", 0.265], ["free sulfur dioxide", 17.0, "<=", 26.5]], 130, 248], [[["total sulfur dioxide", 60.0, "<=", 95.5], ["citric acid", 0.56, ">", 0.295], ["density", 0.998, ">", 0.99688], ["total sulfur dioxide", 60.0, "<=", 61.0], ["residual sugar", 1.9, "<=", 2.55]], 73, 128]]]];
+const el=id=>document.getElementById(id);
+function draw(){
+ const depth=el('depth').value,[leaves,exact,p,trees]=cuts[depth];
+ el('d').textContent=depth;
+ el('prob').textContent=(100*p).toFixed(2)+'%';
+ el('note').textContent=leaves+' leaves across the six trees   ·   Exact estimate '+exact;
+ el('groups').innerHTML=trees.map(([steps,y,n],j)=>{
+ let ratio=(100*y/n).toFixed(1)+'%';
+ return '<details><summary>Tree '+(j+1)+' · '+steps.length+' tests<div class="line"><strong>'+y+'/'+n+'</strong><div class="track"><div class="bar" style="width:'+ratio+'"></div></div><b>'+ratio+'</b></div></summary><ul>'+
+ (steps.length?steps.map(([key,x,op,t])=>'<li>'+key+' &nbsp; '+x+' '+(op==='>'?'&gt;':'≤')+' '+t+'</li>').join(''):'<li>All training wines</li>')+'</ul></details>';
+ }).join('');
+}
+el('depth').oninput=draw;draw();
+</script></html>

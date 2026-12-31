@@ -1,4 +1,5 @@
 """Python client for the native iprob-tabular CLI. No fallback learner."""
+
 import csv
 import json
 import os
@@ -43,10 +44,14 @@ def _table(path, rows):
 
 def _call(*args):
     exe = os.environ.get("IPROB_TABULAR", "iprob-tabular")
-    result = subprocess.run([exe, *map(str, args)], text=True, capture_output=True)
+    result = subprocess.run(
+        [exe, *map(str, args)], check=False, text=True, capture_output=True
+    )
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"native exit {result.returncode}")
-    return result.stdout.rstrip() if args[0] == "describe" else json.loads(result.stdout)
+    return (
+        result.stdout.rstrip() if args[0] == "describe" else json.loads(result.stdout)
+    )
 
 
 class Estimator:
@@ -60,7 +65,15 @@ class Estimator:
     def fit(self, data, target, *, validation=None):
         args = ["--regression"] if self.regression else []
         for key, value in self.params.items():
-            if key not in {"depth", "min_leaf", "trees", "prior", "tolerance", "seed", "max_cells"}:
+            if key not in {
+                "depth",
+                "min_leaf",
+                "trees",
+                "prior",
+                "tolerance",
+                "seed",
+                "max_cells",
+            }:
                 raise ValueError(f"unknown parameter {key}")
             args.extend(["--" + key.replace("_", "-"), value])
         with tempfile.TemporaryDirectory() as tmp:
