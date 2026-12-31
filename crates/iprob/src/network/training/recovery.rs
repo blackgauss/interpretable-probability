@@ -211,6 +211,7 @@ impl Checkpoint {
             score(&out, y, &scratch, &mut max_drift, &mut sum, &mut meter)?;
         }
         if policy.refit {
+            check_solve(&inputs, rows, policy.bit_limit)?;
             let (head, optimum) = best_last(&inputs, rows);
             for w in head.0.iter().flatten().chain(&head.1) {
                 meter.check(w)?;
@@ -279,6 +280,43 @@ fn score(
         meter.check(&r)?;
         *sum += &r * &r;
         meter.check(sum)?;
+    }
+    Ok(())
+}
+
+// Bound the size of the normal equations before entering the shared solver.
+// Clearing denominators with D makes every augmented Gram entry at most
+// N (D max(1, |x|, |y|))² in absolute value. Every pivot and reduced entry
+// is a ratio of minors, including when the solver skips dependent columns.
+// Bound a k-minor by k^k times the largest entry to the kth power. Allow
+// extra space for products and differences during elimination.
+fn check_solve(inputs: &[Vec<Rational>], rows: &[Case], limit: u64) -> Result<()> {
+    use num_integer::Integer;
+    let mut common = BigInt::from(1);
+    let mut top = 1;
+    for v in inputs
+        .iter()
+        .flatten()
+        .chain(rows.iter().flat_map(|r| &r.1))
+    {
+        common = common.lcm(v.denom());
+        if common.bits() > limit {
+            return Err(bad(format!(
+                "export head common denominator exceeds {limit} bits"
+            )));
+        }
+        top = top.max(v.numer().bits());
+    }
+    let k = inputs[0].len() as u64 + 1;
+    let gram = 2 * (common.bits() + top) + u64::from(rows.len().ilog2()) + 1;
+    let bound = (gram + u64::from(k.ilog2()) + 1)
+        .saturating_mul(k)
+        .saturating_mul(4)
+        .saturating_add(1);
+    if bound > limit {
+        return Err(bad(format!(
+            "export head elimination bound {bound} bits, limit {limit}"
+        )));
     }
     Ok(())
 }

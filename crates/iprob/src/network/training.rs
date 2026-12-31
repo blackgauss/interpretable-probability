@@ -469,3 +469,6 @@ impl Network {
             .fold(x.to_vec(), |a, l| run_layer(l, &a, true)))
     }
 }
+
+#[cfg(test)]
+mod tests;
