@@ -15,7 +15,7 @@
 //! | time | what |
 //! |---|---|
 //! | `index` | getting ready: lists, or whole numbers, or marks for 0. Next to nothing for `arrow` |
-//! | `plan` | the same for the ways of the compiler, where it is the plan, and lists made with it |
+//! | `plan` | the same for `compiler`, where it is the plan |
 //! | `check` | the separate check of the plan of `compiler`, without writing the proof |
 //! | `one` | one use of what is ready |
 //! | `hundred` | 100 uses, with no answer kept |

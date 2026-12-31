@@ -8,7 +8,7 @@
   "samples": 7,
   "calls": 100,
   "ways": {
-    "product": ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole", "compiler, index"],
+    "product": ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole"],
     "parts": ["joining", "relabel", "smaller", "joining, levels", "onwards, levels", "relabel, levels", "smaller, levels"]
   },
   "reading": [
@@ -17,7 +17,8 @@
     "Deterministic is `one`, two successors is `two`, a sparse pair with a dense product is `spread`. `even` was added: it is as full as `quarter`, with equal row totals.",
     "60 s and 512 MiB are for one process with one thread: making the case, getting ready, a use that warms up, one use, and 100 uses if they fit into 5 s.",
     "Each way is measured seven times for each seed, in turns. A way that is refused or stopped once is not tried again for that seed, and has no total.",
-    "The run may be done in pieces, but never two cases at the same time."
+    "The run may be done in pieces, but never two cases at the same time.",
+    "Changed after the frozen run: the way `compiler, index` is gone from `ways`, as the run gave it no regime. All below is as it was frozen. `evidence/run` has the frozen manifest and all ten ways."
   ],
   "metrics": ["index", "plan", "check", "one", "hundred", "scanned", "visited", "multiplications", "additions", "index_bytes", "peak_kib", "output"],
   "criteria": {

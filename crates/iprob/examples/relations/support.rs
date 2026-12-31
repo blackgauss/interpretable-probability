@@ -12,9 +12,6 @@
 //! | exactly t steps | [`reached`] t times; for no steps it is the start itself |
 //! | any number of steps | add what is [`reached`] to the start until nothing is new |
 //! | one step or more | the same, but starting from what is [`reached`] first |
-//!
-//! Outside its tests this file uses nothing but `iprob` and the number types, and gives back `iprob::Result`. So
-//! another example can include the same file.
 
 use iprob::{Arrow, Error, Rational, Result};
 use std::collections::BTreeSet;
@@ -27,7 +24,7 @@ fn above(p: &Rational) -> bool {
 
 /// The places of a row that are above 0, going up. A row of chances has nothing below 0. In other
 /// rows a number below 0 is left out too, so this must not be used to skip terms of a sum there.
-pub fn positive(row: &[Rational]) -> impl Iterator<Item = usize> + Clone + '_ {
+pub fn positive(row: &[Rational]) -> impl Iterator<Item = usize> + '_ {
     row.iter().enumerate().filter(|(_, p)| above(p)).map(|(k, _)| k)
 }
 

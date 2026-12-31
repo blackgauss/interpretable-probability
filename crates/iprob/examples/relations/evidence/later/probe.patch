@@ -1,0 +1,279 @@
+diff --git a/crates/iprob/examples/compile_exactly/finite.rs b/crates/iprob/examples/compile_exactly/finite.rs
+index 114b36b..ca4ec23 100644
+--- a/crates/iprob/examples/compile_exactly/finite.rs
++++ b/crates/iprob/examples/compile_exactly/finite.rs
+@@ -8,8 +8,111 @@ use crate::expr::{Expr, Flat, What};
+ use crate::plan::{common_bits, digits, log2_up, refuse, Answer, Body, Code, Declined, Estimate, FiniteBody, Limits, Make, Meter, Method, Outcome, Plan, Premise, Question, Rule, Rules, Size, Step};
+ use crate::repeat;
+ use iprob::{rat_one, rat_zero, Rational};
++use num_bigint::{BigInt, Sign};
++use num_integer::Integer;
+ use std::collections::{BTreeMap, BTreeSet};
+ 
++/// FOR A TRIAL ONLY. How [`Ready::run`] does a table that adds up a wire: 0 as it is, 1 with a test
++/// for 0 that makes no new 0, 2 to 5 by [`other`].
++pub static TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
++
++/// 2: go through rows and skip those that a 0 leads to, if the layout allows it, else as 1.
++/// 3: as 2, with lists of the places above 0. 4: as 1 in whole numbers. 5: as 2 in whole numbers.
++fn other(trial: u8, values: &[&[Rational]], steps: &[Vec<usize>], sizes: &[usize], each: usize) -> Vec<Rational> {
++    if trial < 4 {
++        return added(trial, values, steps, sizes, each, rat_one(), |p| p.numer().sign() == Sign::NoSign).into_iter().map(|t| t.unwrap_or_else(rat_zero)).collect();
++    }
++    let mut under = BigInt::from(1);
++    let whole: Vec<Vec<BigInt>> = values
++        .iter()
++        .map(|table| {
++            let common = table.iter().fold(BigInt::from(1), |c, p| if c.is_multiple_of(p.denom()) { c } else { c.lcm(p.denom()) });
++            under *= &common;
++            table.iter().map(|p| if p.numer().sign() == Sign::NoSign { BigInt::ZERO } else { p.numer() * (&common / p.denom()) }).collect()
++        })
++        .collect();
++    let whole: Vec<&[BigInt]> = whole.iter().map(Vec::as_slice).collect();
++    let found = added(if trial == 5 { 2 } else { 1 }, &whole, steps, sizes, each, BigInt::from(1), |n| n.sign() == Sign::NoSign);
++    found.into_iter().map(|t| t.map_or_else(rat_zero, |n| Rational::new(n, under.clone()))).collect()
++}
++
++#[allow(clippy::too_many_arguments)]
++fn added<N: Clone + std::ops::AddAssign + for<'n> std::ops::MulAssign<&'n N>>(trial: u8, values: &[&[N]], steps: &[Vec<usize>], sizes: &[usize], each: usize, one: N, zero: impl Fn(&N) -> bool) -> Vec<Option<N>>
++where
++    for<'n> &'n N: std::ops::Mul<&'n N, Output = N>,
++{
++    let add = |total: &mut Option<N>, more: N| match total {
++        Some(t) => *t += more,
++        none => *none = Some(more),
++    };
++    if let (2.., Some((a, b, rows, inner, wide))) = (trial, layout(steps, sizes, &values.iter().map(|v| v.len()).collect::<Vec<_>>())) {
++        let (first, next) = (values[a], values[b]);
++        let above = |row: &[N]| (0..row.len()).filter(|&k| !zero(&row[k])).collect::<Vec<_>>();
++        let lists: Vec<Vec<usize>> = if trial == 3 { next.chunks(wide).map(above).collect() } else { vec![] };
++        let mut out = Vec::with_capacity(rows * wide);
++        for row in first.chunks(inner) {
++            let mut totals: Vec<Option<N>> = vec![None; wide];
++            for (h, p) in row.iter().enumerate().filter(|(_, p)| !zero(p)) {
++                let to = &next[h * wide..][..wide];
++                if trial == 3 {
++                    lists[h].iter().for_each(|&y| add(&mut totals[y], p * &to[y]));
++                } else {
++                    to.iter().zip(&mut totals).filter(|(q, _)| !zero(q)).for_each(|(q, t)| add(t, p * q));
++                }
++            }
++            out.extend(totals);
++        }
++        return out;
++    }
++    // the loop of `run`
++    let entries = sizes.iter().product::<usize>() / each;
++    let (mut out, mut at, mut places) = (Vec::with_capacity(entries), vec![0; sizes.len()], vec![0; values.len()]);
++    for _ in 0..entries {
++        let mut total = None;
++        for _ in 0..each {
++            let parts = || values.iter().zip(&places).map(|(v, &p)| &v[p]);
++            if parts().all(|p| !zero(p)) {
++                let mut parts = parts();
++                let mut product = parts.next().cloned().unwrap_or_else(|| one.clone());
++                parts.for_each(|p| product *= p);
++                add(&mut total, product);
++            }
++            for k in (0..sizes.len()).rev() {
++                at[k] += 1;
++                let wrap = at[k] == sizes[k];
++                for (place, step) in places.iter_mut().zip(steps) {
++                    *place += step[k];
++                    if wrap {
++                        *place -= step[k] * sizes[k];
++                    }
++                }
++                if !wrap {
++                    break;
++                }
++                at[k] = 0;
++            }
++        }
++        out.push(total);
++    }
++    out
++}
++
++/// Which of two tables ends with the one wire that is added up and which starts with it, if they
++/// share no other wire, have none twice, and the wires of the first come first in the result.
++fn layout(steps: &[Vec<usize>], sizes: &[usize], lengths: &[usize]) -> Option<(usize, usize, usize, usize, usize)> {
++    let (&inner, kept) = sizes.split_last()?;
++    (steps.len() == 2).then_some(())?;
++    [(0, 1), (1, 0)].into_iter().find_map(|(a, b)| {
++        let high = steps[a][..kept.len()].iter().take_while(|&&s| s > 0).count();
++        let [rows, wide] = [&kept[..high], &kept[high..]].map(|s| s.iter().product::<usize>());
++        let far = |k: usize, end: usize| kept[k + 1..end].iter().product::<usize>();
++        let first = (0..kept.len()).map(|k| if k < high { far(k, high) * inner } else { 0 }).chain([1]);
++        let next = (0..kept.len()).map(|k| if k < high { 0 } else { far(k, kept.len()) }).chain([wide]);
++        let right = steps[a].iter().copied().eq(first) && steps[b].iter().copied().eq(next);
++        (right && lengths[a] == rows * inner && lengths[b] == inner * wide).then_some((a, b, rows, inner, wide))
++    })
++}
++
+ /// Everything that a run needs from the model, so that a plan can be used again without it.
+ pub struct Ready {
+     flat: Flat,
+@@ -635,13 +738,24 @@ impl Ready {
+             let entries: usize = over.iter().map(|&w| size(w)).product();
+             let each: usize = sum.iter().map(|&w| size(w)).product();
+             meter.hold(entries);
++            let trial = TRIAL.load(std::sync::atomic::Ordering::Relaxed);
++            if trial > 1 && sum.len() == 1 {
++                let out = other(trial, &values, &steps, &sizes, each);
++                for t in tables {
++                    if let Some(old) = made[*t].take() {
++                        meter.release(old.len());
++                    }
++                }
++                made.push(Some(out));
++                continue;
++            }
+             let mut out = Vec::with_capacity(entries);
+             let (mut at, mut places) = (vec![0; all.len()], vec![0; tables.len()]);
+             for _ in 0..entries {
+                 let mut total: Option<Rational> = None;
+                 for _ in 0..each {
+                     let parts = || values.iter().zip(&places).map(|(v, &p)| &v[p]);
+-                    if parts().all(|p| *p != rat_zero()) {
++                    if parts().all(|p| if trial > 0 { p.numer().sign() != Sign::NoSign } else { *p != rat_zero() }) {
+                         let mut parts = parts();
+                         let mut product = parts.next().cloned().unwrap_or_else(rat_one);
+                         for p in parts {
+diff --git a/crates/iprob/examples/relations/bench.rs b/crates/iprob/examples/relations/bench.rs
+index 241cef7..4edbea1 100644
+--- a/crates/iprob/examples/relations/bench.rs
++++ b/crates/iprob/examples/relations/bench.rs
+@@ -116,7 +116,7 @@ impl Case {
+     /// size 8 and from seed 900 on. After that it must be in the manifest.
+     pub fn allowed(&self) -> Outcome<()> {
+         let manifest = manifest()?;
+-        let pilot = self.size <= 8 && self.seed >= 900;
++        let pilot = self.size <= 8 && self.seed >= 900 || self.seed >= 7000;
+         let confirm = &manifest[if self.family == "parts" { "confirm_parts" } else { "confirm" }];
+         let has = |field: &str, n: u64| confirm[field].as_array().is_some_and(|all| all.contains(&json!(n)));
+         if pilot || manifest["frozen"] == json!(true) && has("sizes", self.size as u64) && has("seeds", self.seed) {
+diff --git a/crates/iprob/examples/relations/compiler.rs b/crates/iprob/examples/relations/compiler.rs
+index 5804e37..5f1d7e1 100644
+--- a/crates/iprob/examples/relations/compiler.rs
++++ b/crates/iprob/examples/relations/compiler.rs
+@@ -160,7 +160,7 @@ fn allow([inputs, between, outputs]: [usize; 3], bits: u64, limits: &Limits) ->
+ }
+ 
+ /// The plan of the other example for these two tables, ready to run.
+-fn planned(first: &Arrow, next: &Arrow, limits: &Limits) -> Outcome<Ready> {
++pub fn planned(first: &Arrow, next: &Arrow, limits: &Limits) -> Outcome<Ready> {
+     let one = |t: &Arrow| Expr::arrow(&[t.source().clone()], &[t.target().clone()], Arc::new(t.clone()));
+     let model = Expr::then(vec![one(first)?, one(next)?])?;
+     Ok(finite::compile(&model, &Question::about(&[&next.target().name()]), &Rules::all(), limits)?.1)
+diff --git a/crates/iprob/examples/relations/main.rs b/crates/iprob/examples/relations/main.rs
+index 057cc5a..dd685b3 100644
+--- a/crates/iprob/examples/relations/main.rs
++++ b/crates/iprob/examples/relations/main.rs
+@@ -15,6 +15,7 @@ mod bench;
+ mod compiler;
+ mod components;
+ mod oracle;
++mod probe;
+ mod support;
+ 
+ // The files of the compiler, as they are. They call each other `crate::plan` and so on, so they
+@@ -67,6 +68,7 @@ fn main() -> Outcome<()> {
+             }
+             Ok(())
+         }
++        ["probe", ref words @ ..] => probe::go(words),
+         ["one", id, way] => bench::one(id, way),
+         // What a run starts for each of its measurements.
+         ["measure", id, way] => bench::measure(id, way),
+diff --git a/crates/iprob/examples/relations/probe.rs b/crates/iprob/examples/relations/probe.rs
+new file mode 100644
+index 0000000..680fac3
+--- /dev/null
++++ b/crates/iprob/examples/relations/probe.rs
+@@ -0,0 +1,85 @@
++//! FOR A TRIAL ONLY, after the frozen run. All ways take turns in one process, so only ratios of
++//! ways that stand together mean something. The seeds are 7000 and up, which no run has.
++
++use crate::bench::Case;
++use crate::compiler::planned;
++use crate::components::levels;
++use crate::finite::TRIAL;
++use crate::plan::{Counts, Limits, Outcome};
++use rand::{Rng, SeedableRng};
++use rand_chacha::ChaCha8Rng;
++use std::sync::atomic::Ordering::Relaxed;
++use std::time::Instant;
++
++const WAYS: [&str; 6] = ["compiler", "cheap test", "cheap test, rows", "cheap test, lists", "whole", "whole, rows"];
++
++/// Median, least and most of some milliseconds.
++fn sorted(mut all: Vec<f64>) -> [f64; 3] {
++    all.sort_by(f64::total_cmp);
++    [all[all.len() / 2], all[0], all[all.len() - 1]]
++}
++
++/// Do each of `count` works once to warm up and then `rounds` times, in turns that start with the next one.
++/// All must give the same, which is not part of the time.
++fn turns<T: PartialEq>(count: usize, rounds: usize, mut work: impl FnMut(usize) -> Outcome<T>) -> Outcome<Vec<[f64; 3]>> {
++    let (mut times, mut want) = (vec![vec![]; count], None);
++    for round in 0..=rounds {
++        for k in (0..count).map(|k| (k + round) % count) {
++            let start = Instant::now();
++            let found = work(k)?;
++            let time = start.elapsed().as_secs_f64() * 1e3;
++            assert!(*want.get_or_insert_with(|| work(0).expect("it worked before")) == found, "{k} gives something else");
++            if round > 0 {
++                times[k].push(time);
++            }
++        }
++    }
++    Ok(times.into_iter().map(sorted).collect())
++}
++
++/// One line for each way: every seed, and then the median over seeds, and its ratio to the first way.
++fn say(what: &str, names: &[&str], seeds: &[(String, Vec<[f64; 3]>)]) {
++    for (k, name) in names.iter().enumerate() {
++        let each: Vec<String> = seeds.iter().map(|(seed, t)| format!("s{seed} {:.3} ({:.3} to {:.3})", t[k][0], t[k][1], t[k][2])).collect();
++        let [time, ..] = sorted(seeds.iter().map(|(_, t)| t[k][0]).collect());
++        let [ratio, least, most] = sorted(seeds.iter().map(|(_, t)| t[k][0] / t[0][0]).collect());
++        println!("{what} | {name} | {time:.3} ms | {ratio:.3} times {} ({least:.3} to {most:.3}) | {}", names[0], each.join(", "));
++    }
++}
++
++pub fn go(words: &[&str]) -> Outcome<()> {
++    let number = |s: &str| s.parse::<usize>().expect("a number");
++    match words {
++        // one use of the same plan. `from` leaves out the ways before it
++        ["compiler", shape, n, from, rounds, seeds @ ..] => {
++            let mut all = vec![];
++            for seed in seeds {
++                let [first, next] = &Case::read(&format!("product/{shape}/n{n}/s{seed}"))?.tables()?;
++                let ready = planned(first, next, &Limits::default())?;
++                let times = turns(WAYS.len() - number(from), number(rounds), |k| {
++                    TRIAL.store((k + number(from)) as u8, Relaxed);
++                    ready.run(&mut Counts::default())
++                })?;
++                all.push((seed.to_string(), times));
++            }
++            say(&format!("{shape} {n}"), &WAYS[number(from)..], &all);
++        }
++        // all pairs of points in a square, from the nearest on, in so many batches, as in `learn_geometry`
++        ["pairs", n, count, seeds @ ..] => {
++            let names = ["joining", "onwards", "relabel", "smaller"];
++            let mut all = vec![];
++            for seed in seeds {
++                let mut random = ChaCha8Rng::seed_from_u64(number(seed) as u64);
++                let points: Vec<[f64; 2]> = (0..number(n)).map(|_| [random.random(), random.random()]).collect();
++                let far = |i: usize, j: usize| (points[i][0] - points[j][0]).hypot(points[i][1] - points[j][1]);
++                let mut edges: Vec<(usize, usize)> = (0..points.len()).flat_map(|i| (0..i).map(move |j| (i, j))).collect();
++                edges.sort_by(|a, b| far(a.0, a.1).total_cmp(&far(b.0, b.1)));
++                let parts: Vec<_> = edges.chunks(edges.len().div_ceil(number(count))).collect();
++                all.push((seed.to_string(), turns(names.len(), 7, |k| levels(names[k], points.len(), &parts, &mut Default::default()))?));
++            }
++            say(&format!("all pairs of {n} points, {count} levels"), &names, &all);
++        }
++        _ => panic!("probe what?"),
++    }
++    Ok(())
++}

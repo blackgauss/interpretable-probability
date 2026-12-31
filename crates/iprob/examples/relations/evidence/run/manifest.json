@@ -1,0 +1,49 @@
+{
+  "format": "relations/1",
+  "frozen": true,
+  "pilot": { "sizes": [8], "seeds": [900, 901, 902, 903, 904] },
+  "confirm": { "sizes": [32, 128, 256], "seeds": [11, 12, 13, 14, 15] },
+  "confirm_parts": { "sizes": [100, 1000, 10000], "seeds": [11, 12, 13, 14, 15] },
+  "limits": { "seconds": 60, "memory_kib": 524288, "threads": 1 },
+  "samples": 7,
+  "calls": 100,
+  "ways": {
+    "product": ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole", "compiler, index"],
+    "parts": ["joining", "relabel", "smaller", "joining, levels", "onwards, levels", "relabel, levels", "smaller, levels"]
+  },
+  "reading": [
+    "A size of a product is the number of inputs, of places in between and of outputs, all the same. A size of a graph is its number of points.",
+    "Existing execution is `compiler`, the unchanged loop of `compile_exactly`. `arrow` is the reference for the answers.",
+    "Deterministic is `one`, two successors is `two`, a sparse pair with a dense product is `spread`. `even` was added: it is as full as `quarter`, with equal row totals.",
+    "60 s and 512 MiB are for one process with one thread: making the case, getting ready, a use that warms up, one use, and 100 uses if they fit into 5 s.",
+    "Each way is measured seven times for each seed, in turns. A way that is refused or stopped once is not tried again for that seed, and has no total.",
+    "The run may be done in pieces, but never two cases at the same time."
+  ],
+  "metrics": ["index", "plan", "check", "one", "hundred", "scanned", "visited", "multiplications", "additions", "index_bytes", "peak_kib", "output"],
+  "criteria": {
+    "faster_if_at_most": "9/10",
+    "rounds_won_at_least": 6,
+    "blind_if_below": "8/10",
+    "as_good_if_at_most": "11/10",
+    "uses": [1, 100],
+    "compiler": { "new": "compiler, index", "old": "compiler", "cheap": "dense" },
+    "lists": { "new": "index", "simple": ["dense", "rows", "whole", "rows, whole"] },
+    "direct": { "new": "index", "old": "graph" },
+    "shown": {
+      "product": [["dense", "arrow"], ["dense", "compiler"], ["rows", "dense"], ["index", "rows"], ["whole", "dense"], ["rows, whole", "whole"], ["rows, whole", "rows"], ["index, whole", "rows, whole"], ["index, whole", "index"]],
+      "parts": [["relabel", "joining"], ["smaller", "joining"], ["onwards, levels", "joining, levels"], ["relabel, levels", "joining, levels"], ["smaller, levels", "joining, levels"], ["onwards, levels", "smaller, levels"]]
+    },
+    "rules": [
+      "A total is getting ready and then 1 or 100 uses, for each of the seven rounds. The check of a plan is the same for both ways of the compiler, and is shown apart.",
+      "If 100 uses were not timed seven times, the total for 100 is getting ready and 100 times one use, and is marked with ~.",
+      "One seed is faster if the median total is at most 9/10 of the other, and it is faster in at least 6 of the 7 rounds. It is slower if the same holds the other way around.",
+      "A regime is one shape and one size. It is faster only if all five seeds are. A way that was refused or stopped in any seed is never faster, and nothing is called faster than it.",
+      "The lists should go into the compiler for a regime only if `compiler, index` is faster than `compiler`, for 1 or for 100 uses.",
+      "The lists get the credit only if `compiler, index` is also faster than `dense`, for the same number of uses. The loop of `compiler` makes a new 0 for every number that it compares, and `dense` does the same work with a cheap test and without a plan, a copy or a layout. So this is harder than to be faster than the compiler with only that test changed.",
+      "They also need `index` to be faster than every way under `simple`, for the same number of uses. If one of these fails, the simpler change is recommended.",
+      "If the median total of `index` is at most 11/10 of that of `graph` in all seeds, no graph is made.",
+      "If a difference is not shown, the page says how large it would have had to be with rounds that vary as these did: below which ratio every seed would have been faster. Below 8/10 the regime is called blind, and that nothing was shown says nothing.",
+      "Every answer has to be right, every separate check has to pass, and no case may be missing. If not, nothing is recommended."
+    ]
+  }
+}

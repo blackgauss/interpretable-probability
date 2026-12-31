@@ -3,7 +3,8 @@
 
     python3 summarize.py DIRECTORY
 
-DIRECTORY is what `run` or `pilot` wrote. Nothing is taken from anywhere else, not even the
+DIRECTORY is what `run` or `pilot` wrote. `records.jsonl` may be packed with gzip, as in
+`evidence`, and `hashes.txt` is still about what is inside. Nothing is taken from anywhere else, not even the
 criteria, which are in its `manifest.json`. Only the standard library is used.
 
 Measured: times and memory. Counted: work, in a process of its own. A time is the median of seven
@@ -15,6 +16,7 @@ plan was rejected, or if a file has changed. To be refused or stopped at a limit
 and is listed. `verify` works out every answer again, which this does not.
 """
 
+import gzip
 import hashlib
 import json
 import sys
@@ -26,6 +28,8 @@ from statistics import median
 FILES = ("machine.json", "manifest.json", "records.jsonl")
 SHAPES = {"product": ("one", "two", "spread", "quarter", "dense", "even"), "parts": ("chain", "islands")}
 WORK = ("scanned", "visited", "multiplications", "additions")
+# Pairs that are not under `shown` in the manifest. They were chosen after the run was seen, and no rule uses these ratios.
+LATER = [("index", "graph"), ("index", "dense"), ("rows", "arrow"), ("whole", "compiler"), ("rows, whole", "compiler"), ("rows, whole", "dense"), ("rows", "compiler, index")]
 FASTER, SLOWER, CLOSE, NONE = "faster", "slower", "not shown", "no time"
 
 
@@ -34,7 +38,8 @@ FASTER, SLOWER, CLOSE, NONE = "faster", "slower", "not shown", "no time"
 def read(directory):
     """The files of a run, and what is wrong with them."""
     faults = []
-    texts = {name: (directory / name).read_bytes() for name in FILES}
+    packed = lambda name: directory / f"{name}.gz"
+    texts = {name: gzip.decompress(packed(name).read_bytes()) if packed(name).exists() else (directory / name).read_bytes() for name in FILES}
     sums = "".join(f"{hashlib.sha256(texts[name]).hexdigest()}  {name}\n" for name in FILES)
     here = directory / "hashes.txt"
     if not here.exists():
@@ -144,8 +149,8 @@ class Rule:
 
 def short(ns):
     for size, unit in ((1e9, "s"), (1e6, "ms"), (1e3, "us")):
-        if ns >= size:
-            return f"{ns / size:.3g} {unit}"
+        if ns >= 0.9995 * size:
+            return f"{ns / size:,.0f} {unit}" if ns >= 99.95 * size else f"{ns / size:.3g} {unit}"
     return f"{ns:.0f} ns"
 
 
@@ -243,7 +248,8 @@ class Run:
         return done and {name: median(r["prepare_work"][name] + r["use_work"][name] for r in done) for name in WORK}
 
     def kind(self, cases, new, old, wins):
-        """Where a gain can come from, by what was counted and by when it pays off."""
+        """Which counts are lower, and if it pays off only later. This is not where the time goes: a
+        cheaper test for 0 changes no count."""
         a, b = self.counted(cases, new), self.counted(cases, old)
         if not a or not b:
             return "-"
@@ -254,7 +260,7 @@ class Run:
             out.append("traversal")
         if wins and 1 not in wins:
             out.append("amortization")
-        return ", ".join(out) or "neither: the same work is done in a cheaper way"
+        return ", ".join(out) or "none: the same work is done in a cheaper way"
 
     def decide(self, sound):
         """The decision table. The rules are in the manifest."""
@@ -287,14 +293,15 @@ class Run:
                              self.kind(cases, new, old, wins) if n in wins else "-", what])
         print("### Decision table\n")
         table(["shape", "size", "uses", f"`{new}` against `{old}`", f"`{new}` against `{cheap}`", *(f"`{lists}` against `{way}`" for way in simple), f"`{lists}` as good as `{graph}`",
-               "where the gain is", "recommended"], rows)
+               "what is counted less", "by the rule"], rows)
+        print("The rule is only about lists. It does not ask if whole numbers are faster than the compiler, and `dense` is not the loop of the compiler.\n")
         print("Lists in the compiler: " + (", ".join(dict.fromkeys(going)) or "for no regime") + ".\n")
 
-    def shown(self, family):
+    def shown(self, family, some, title):
         """Two ways at a time, so that each step from one to the next has its own verdict."""
         there = self.machine["ways"][family]
-        pairs = [pair for pair in self.manifest["criteria"]["shown"][family] if all(way in there for way in pair)]
-        print(f"### {family}: the first way against the second\n")
+        pairs = [pair for pair in some if all(way in there for way in pair)]
+        print(f"### {title}\n")
         rows = [[shape, size, uses, *(self.against(cases, *pair, uses) for pair in pairs)]
                 for shape, size, cases in self.regimes(family) for uses in self.manifest["criteria"]["uses"]]
         table(["shape", "size", "uses", *(f"`{new}` against `{old}`" for new, old in pairs)], rows)
@@ -338,7 +345,9 @@ def main(directory):
         print("**This is a pilot. The tables show that the rules can be used, and decide nothing.**\n")
     run.decide(not faults)
     for family in SHAPES:
-        run.shown(family)
+        run.shown(family, manifest["criteria"]["shown"][family], f"{family}: the first way against the second")
+    print("## Looked at after the run\n\nNo rule uses these ratios. The pairs were chosen when the times were known.\n")
+    run.shown("product", LATER, "product: more pairs")
     return 1 if faults else 0
 
 

@@ -1,0 +1,52 @@
+{
+  "cpu": "AMD Ryzen 9 5900HS with Radeon Graphics",
+  "memory": "15753380 kB",
+  "memory_free_at_the_start": "2316552 kB",
+  "pilot": false,
+  "program": "8558cce1adfdb33ff26258294a7bc35f7ee0ce3217191a485396c9f869b8cc0f",
+  "release_build": true,
+  "revision": "3205972e9fc42f3bdfb227751d402c986579a3e8",
+  "sources": {
+    "compile_exactly/bench.rs": "7bbde3a7f14862a84ac8ff3736a47647b115831c7003bd5d36897859dbad0058",
+    "compile_exactly/expr.rs": "e19e94a9c15d98df51d6c103458185dc24db356ffd752178fd82dab9735a0624",
+    "compile_exactly/finite.rs": "96abafe4890eba1d303a5735ff5482e6b94c77890796a1a67d3c44ee41bfc4bb",
+    "compile_exactly/neural.rs": "e401e31d99c38fda4ea66ffb489495e00cedc4696695785b2fb4c9f9f50cda61",
+    "compile_exactly/plan.rs": "9629a5c3cbed2c14944c853a4ced142496cb77d8ede64b5351e2894afda4870a",
+    "compile_exactly/repeat.rs": "01005048b142baa858439b27700742ffb310fb08e26caf8ac790f2cf21c2c094",
+    "compile_exactly/verify.rs": "993d5b7e8c23db957e03a551e24a4d86308eb7a8445d122f2950d4a405dbc90b",
+    "relations/bench.rs": "76fd0bdfb158c1cd0d847ebda22b0b5a7aa37ae8d85f1d760d632147bfa7af1b",
+    "relations/compiler.rs": "d968335492eb159510e3607065581345d6cf0cf18986be4b13b8a9b85d163483",
+    "relations/components.rs": "776c8f282eed37aaab659e6e193e2c0ea5a33db20a0805e851dcfa8a385956bd",
+    "relations/main.rs": "9ecad2e37286b7178b4bf39f7ebf9784d455d9bc177db9b5f8460c9867b5e3a1",
+    "relations/manifest.json": "9b6a46d6764f7cedf9c5e9055c431dca5128c2e1e7c6658dc967be2748c3c1bf",
+    "relations/oracle.rs": "57ee05391b7a026d23954e4ba095bf94c6f08be2d2b8fb571a89c0d66dd9dfd0",
+    "relations/support.rs": "edb0898fa789c16218413faff99997d90791045d28c74c193fd9433726d487f1"
+  },
+  "system": "Linux 7.2.15-76070215-generic",
+  "threads_of_the_machine": 16,
+  "threads_used": 1,
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "ways": {
+    "parts": [
+      "joining",
+      "relabel",
+      "smaller",
+      "joining, levels",
+      "onwards, levels",
+      "relabel, levels",
+      "smaller, levels"
+    ],
+    "product": [
+      "arrow",
+      "compiler",
+      "dense",
+      "rows",
+      "index",
+      "graph",
+      "whole",
+      "rows, whole",
+      "index, whole",
+      "compiler, index"
+    ]
+  }
+}

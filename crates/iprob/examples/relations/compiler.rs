@@ -9,6 +9,7 @@ use crate::bench::Case;
 use crate::expr::Expr;
 use crate::finite::{self, Ready};
 use crate::plan::{log2_up, refuse, Answer, Code, Counts, Estimate, Limits, Outcome, Question, Refusal, Rules, Size};
+use crate::require;
 use crate::support::positive;
 use iprob::{rat_zero, Arrow, Rational, Space};
 use iprob_symmetry::Relation;
@@ -31,8 +32,7 @@ pub struct Work {
     /// Operations that were carried out on two numbers, fractions or whole.
     pub multiplications: u64,
     pub additions: u64,
-    /// What an index takes, by the sizes of its lists. 0 if there is none. If each use makes its
-    /// own, it is the largest of them.
+    /// What an index takes, by the sizes of its lists. 0 if there is none.
     pub index_bytes: u64,
 }
 
@@ -45,18 +45,17 @@ pub type Use<'a, T> = Box<dyn Fn(&mut Work) -> Outcome<T> + 'a>;
 /// |---|---|
 /// | `arrow` | `Arrow::then`, the reference |
 /// | `compiler` | the plan of `compile_exactly`, run by its own unchanged loop |
-/// | `dense` | input, output, place in between, as the compiler does it, with a cheap test for 0 |
+/// | `dense` | input, output, place in between, with a cheap test for 0. The loop of the compiler goes in the same order, but is for any tables and wires, and moves its counters at every place. So this is not that loop with another test |
 /// | `rows` | input, place in between, output, straight from the tables. A place that the input does not lead to is skipped with its whole row |
 /// | `index` | the same, on lists of the places above 0 that are made first |
 /// | `graph` | the same, on the lists of one `iprob_symmetry::Relation` |
 /// | `whole` | `dense` in whole numbers |
 /// | `rows, whole` | `rows` in whole numbers |
 /// | `index, whole` | `index` in whole numbers |
-/// | `compiler, index` | the opt-in path of the compiler, on the same plan as `compiler`. It makes its lists in every use |
 ///
 /// `rows` makes no list, so what `index` gains must be a gain over `rows`. In whole numbers each
 /// row of the first table has a denominator of its own, and the second table has one.
-pub const WAYS: [&str; 10] = ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole", "compiler, index"];
+pub const WAYS: [&str; 9] = ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole"];
 
 /// Get ready: plan, make an index, or change to whole numbers. All of this is timed once. The
 /// `work` is for getting ready alone. A use gives one row for each input, in the order of its
@@ -88,31 +87,27 @@ pub fn prepare<'a>(way: &str, first: &'a Arrow, next: &'a Arrow, limits: &Limits
     let cells = (between * (inputs + outputs)) as u64;
     Ok(match way {
         "arrow" => Box::new(move |work| {
-            // it multiplies and adds every number, 0 or not, and starts each sum from 0
+            // What the plain sum over every number takes. The library did that when the run was made.
+            // It leaves out zeros since then, so with a newer library these three are too high.
             let all = (inputs * between * outputs) as u64;
             work.visited += all;
             work.multiplications += all;
             work.additions += all;
             Ok(first.then(next)?.kernel().rows().to_vec())
         }),
-        "compiler" | "compiler, index" => {
-            let (ready, on_lists) = (planned(first, next, limits)?, way == "compiler, index");
+        "compiler" => {
+            let ready = planned(first, next, limits)?;
             // Its loop does not say what it looks at, so this is worked out from how it goes. It
             // reads the second number only if the first is not 0. After the product it copies the
             // whole table, with another test for 0, before that is laid out.
             let copied = inputs * outputs;
             let led: usize = a.iter().map(|row| positive(row).count()).sum();
-            let asked = if on_lists { between * (inputs + outputs) } else { 0 };
-            let loops = [asked + copied * between + led * outputs, copied * between, 0];
+            let (scanned, visited) = (copied * between + led * outputs + copied, copied * between + copied);
             Box::new(move |work| {
-                let (mut counts, mut looked) = (Counts::default(), None);
-                let answer = if on_lists { ready.run_on_lists(&mut counts, &mut |seen| looked = Some(seen))? } else { ready.run(&mut counts)? };
-                let Answer::Table { rows, .. } = answer else { unreachable!("a finite plan gives a table") };
-                // without lists it was the loop, also if they were asked for, and seen not to pay
-                let [scanned, visited, bytes] = looked.unwrap_or(loops);
-                work.scanned += (scanned + copied) as u64;
-                work.visited += (visited + copied) as u64;
-                work.index_bytes = work.index_bytes.max(bytes as u64);
+                let mut counts = Counts::default();
+                let Answer::Table { rows, .. } = ready.run(&mut counts)? else { unreachable!("a finite plan gives a table") };
+                work.scanned += scanned as u64;
+                work.visited += visited as u64;
                 work.multiplications += counts.multiplications;
                 work.additions += counts.additions;
                 Ok(rows.into_iter().map(|row| row.into_iter().map(|p| p.0).collect()).collect())
@@ -304,25 +299,16 @@ pub fn check() -> Outcome<String> {
     for id in crate::bench::cases(true)?.iter().filter(|id| id.starts_with("product/")) {
         cases.push((id.clone(), Case::read(id)?.tables()?));
     }
-    let (mut answers, mut lists) = (0, 0);
+    let mut answers = 0;
     for (name, [first, next]) in &cases {
-        let (compared, on_lists) = compare(first, next).map_err(|why| Refusal { why: format!("{name}: {}", why.why), ..why })?;
-        answers += compared;
-        lists += usize::from(on_lists);
+        answers += compare(first, next).map_err(|why| Refusal { why: format!("{name}: {}", why.why), ..why })?;
     }
-    require(0 < lists && lists < cases.len(), || "the compiler has to take lists for some pairs, and the loop for others".into())?;
-    Ok(format!("{answers} answers of {} ways on {} pairs of tables are those of `Arrow::then`, number by number, and the counts are right. The compiler took lists for {lists} pairs", WAYS.len(), cases.len()))
-}
-
-fn require(holds: bool, what: impl FnOnce() -> String) -> Outcome<()> {
-    if holds { Ok(()) } else { refuse(Code::Malformed, what()) }
+    Ok(format!("{answers} answers of {} ways on {} pairs of tables are those of `Arrow::then`, number by number, and the counts are right", WAYS.len(), cases.len()))
 }
 
 /// Do these tables in all ways. The counts are compared with ones that are made here by looking
-/// at every input, place in between and output.
-///
-/// Gives how many answers were compared, and if the compiler took lists.
-fn compare(first: &Arrow, next: &Arrow) -> Outcome<(usize, bool)> {
+/// at every input, place in between and output. Gives how many answers were compared.
+fn compare(first: &Arrow, next: &Arrow) -> Outcome<usize> {
     let limits = Limits::default();
     let want = first.then(next)?;
     let [inputs, between, outputs] = [first.source(), first.target(), next.target()].map(Space::size);
@@ -332,38 +318,30 @@ fn compare(first: &Arrow, next: &Arrow) -> Outcome<(usize, bool)> {
         led += u64::from(first.at(x)[h] != zero);
         products += u64::from(first.at(x)[h] != zero && next.at(h)[y] != zero);
     }
-    let below = next.kernel().rows().iter().flatten().filter(|p| **p != zero).count() as u64;
     let made = want.kernel().rows().iter().flatten().filter(|p| **p != zero).count() as u64;
     let [all, copied, cells] = [inputs * between * outputs, inputs * outputs, between * (inputs + outputs)].map(|n| n as u64);
-    let mut on_lists = false;
     for way in WAYS {
         let (mut before, mut work) = (Work::default(), Work::default());
         let ready = prepare(way, first, next, &limits, &mut before)?;
         for _ in 0..2 {
             work = Work::default();
             let found = ready(&mut work)?;
-            require(found == want.kernel().rows(), || format!("`{way}` gives other fractions than `arrow`"))?;
+            require(found == want.kernel().rows(), &format!("`{way}` gives other fractions than `arrow`"))?;
         }
-        // the compiler takes lists only if they can save something
-        let (read, most) = (2 * cells, led.min(below * inputs as u64));
-        let lists = way == "compiler, index" && read + most < all;
-        on_lists |= lists;
         let looked = match way {
             "arrow" => [0, all],
-            _ if lists => [read + copied, products + copied],
             "compiler" => [all + led + copied, all + copied],
-            "compiler, index" => [cells + all + led + copied, all + copied],
             "dense" | "whole" => [all + led, all],
             "rows" | "rows, whole" => [(inputs * between) as u64 + led, led],
             _ => [0, products],
         };
         let done = if way == "arrow" { [all, all] } else { [products, products - made] };
-        require([work.scanned, work.visited, work.multiplications, work.additions] == [looked[0], looked[1], done[0], done[1]], || format!("`{way}` counts {work:?}"))?;
+        require([work.scanned, work.visited, work.multiplications, work.additions] == [looked[0], looked[1], done[0], done[1]], &format!("`{way}` counts {work:?}"))?;
         let listed = ["index", "graph", "index, whole"].contains(&way);
         let turned = way.ends_with("whole");
-        require(before.scanned == cells * (u64::from(listed) + u64::from(turned)) && (before.index_bytes > 0) == listed && (work.index_bytes > 0) == lists, || format!("`{way}` counts {before:?} for getting ready, and {work:?}"))?;
+        require(before.scanned == cells * (u64::from(listed) + u64::from(turned)) && (before.index_bytes > 0) == listed && work.index_bytes == 0, &format!("`{way}` counts {before:?} for getting ready, and {work:?}"))?;
     }
-    Ok((2 * WAYS.len(), on_lists))
+    Ok(2 * WAYS.len())
 }
 
 /// Pairs of tables that are easy to get wrong.

@@ -1,0 +1,64 @@
+# After the run: single cases by `measure`, with the library after its commit 152d2ce, which made Arrow::then faster.
+# iprob/src/lib.rs 04fbde8804bbebe8a0fd4bec6d264792603603d56ca9c5356cde1862cebcd395
+# case, way, go, getting ready and one use in ms. `rows` on dense 128 has one go only.
+product/one/n256/s11 | arrow | 1 | 5.006868
+product/one/n256/s11 | rows | 1 | 1.65664
+product/one/n256/s11 | rows, whole | 1 | 5.634813
+product/one/n256/s11 | arrow | 2 | 5.993937
+product/one/n256/s11 | rows | 2 | 1.645605
+product/one/n256/s11 | rows, whole | 2 | 6.449933
+product/one/n256/s11 | arrow | 3 | 6.502104
+product/one/n256/s11 | rows | 3 | 1.494888
+product/one/n256/s11 | rows, whole | 3 | 6.222599
+product/two/n256/s11 | arrow | 1 | 7.423384
+product/two/n256/s11 | rows | 1 | 1.640647
+product/two/n256/s11 | rows, whole | 1 | 5.59207
+product/two/n256/s11 | arrow | 2 | 5.206265
+product/two/n256/s11 | rows | 2 | 2.275506
+product/two/n256/s11 | rows, whole | 2 | 6.961242
+product/two/n256/s11 | arrow | 3 | 5.462724
+product/two/n256/s11 | rows | 3 | 1.501383
+product/two/n256/s11 | rows, whole | 3 | 6.188865
+product/spread/n256/s11 | arrow | 1 | 44.13159
+product/spread/n256/s11 | rows | 1 | 36.359208
+product/spread/n256/s11 | rows, whole | 1 | 42.392258
+product/spread/n256/s11 | arrow | 2 | 44.98715
+product/spread/n256/s11 | rows | 2 | 37.582413
+product/spread/n256/s11 | rows, whole | 2 | 42.26787
+product/spread/n256/s11 | arrow | 3 | 44.403974
+product/spread/n256/s11 | rows | 3 | 37.177961
+product/spread/n256/s11 | rows, whole | 3 | 41.534813
+product/quarter/n128/s11 | arrow | 1 | 30.982879
+product/quarter/n128/s11 | rows | 1 | 231.150103
+product/quarter/n128/s11 | rows, whole | 1 | 35.290843
+product/quarter/n128/s11 | arrow | 2 | 29.78433
+product/quarter/n128/s11 | rows | 2 | 199.414122
+product/quarter/n128/s11 | rows, whole | 2 | 25.74756
+product/quarter/n128/s11 | arrow | 3 | 31.631008
+product/quarter/n128/s11 | rows | 3 | 190.883961
+product/quarter/n128/s11 | rows, whole | 3 | 25.16159
+product/quarter/n256/s11 | arrow | 1 | 245.211363
+product/quarter/n256/s11 | rows | 1 | 2597.235347
+product/quarter/n256/s11 | rows, whole | 1 | 196.347661
+product/quarter/n256/s11 | arrow | 2 | 203.379235
+product/quarter/n256/s11 | rows | 2 | 2364.756787
+product/quarter/n256/s11 | rows, whole | 2 | 184.322351
+product/quarter/n256/s11 | arrow | 3 | 201.823585
+product/quarter/n256/s11 | rows | 3 | 2643.551788
+product/quarter/n256/s11 | rows, whole | 3 | 193.500014
+product/dense/n32/s11 | arrow | 1 | 4.592498
+product/dense/n32/s11 | rows | 1 | 81.913331
+product/dense/n32/s11 | rows, whole | 1 | 3.85197
+product/dense/n32/s11 | arrow | 2 | 4.366002
+product/dense/n32/s11 | rows | 2 | 78.80699
+product/dense/n32/s11 | rows, whole | 2 | 3.529441
+product/dense/n32/s11 | arrow | 3 | 4.967127
+product/dense/n32/s11 | rows | 3 | 80.337079
+product/dense/n32/s11 | rows, whole | 3 | 3.682045
+product/dense/n128/s11 | arrow | 1 | 244.184135
+product/dense/n128/s11 | rows | 1 | 15915.023249
+product/dense/n128/s11 | rows, whole | 1 | 292.387136
+product/dense/n128/s11 | arrow | 2 | 248.429171
+product/dense/n128/s11 | rows, whole | 2 | 207.683566
+product/dense/n128/s11 | arrow | 3 | 252.365438
+product/dense/n128/s11 | rows, whole | 3 | 210.160425

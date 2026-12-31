@@ -1,0 +1,524 @@
+diff --git a/crates/iprob/examples/compile_exactly/finite.rs b/crates/iprob/examples/compile_exactly/finite.rs
+index 114b36b..c9a466a 100644
+--- a/crates/iprob/examples/compile_exactly/finite.rs
++++ b/crates/iprob/examples/compile_exactly/finite.rs
+@@ -10,6 +10,11 @@ use crate::repeat;
+ use iprob::{rat_one, rat_zero, Rational};
+ use std::collections::{BTreeMap, BTreeSet};
+ 
++/// Which numbers of a row are above 0. The other example that looks at this has it too.
++#[allow(dead_code)]
++#[path = "../relations/support.rs"]
++mod support;
++
+ /// Everything that a run needs from the model, so that a plan can be used again without it.
+ pub struct Ready {
+     flat: Flat,
+@@ -591,6 +596,24 @@ impl Ready {
+     }
+ 
+     pub fn run(&self, meter: &mut impl Meter) -> Outcome<Answer> {
++        self.run_by(meter, None)
++    }
++
++    /// EXPERIMENTAL, and only for whoever asks for it. The same answer, but products of two tables
++    /// that [`on_lists`] can do go only where both are above 0. All else is done as in `run`, also
++    /// the steps of a `repeat`.
++    ///
++    /// The plan, its estimate and its proof know nothing about this, and `replay` works the
++    /// answer out again in its own way. So no proof says that it was right to skip something: the
++    /// answer has to be compared with that of `run`. For each product that was done like this,
++    /// `seen` gets how many numbers were compared with 0, how many products were made, and the
++    /// bytes of the lists.
++    #[allow(dead_code)]
++    pub fn run_on_lists(&self, meter: &mut impl Meter, seen: &mut dyn FnMut([usize; 3])) -> Outcome<Answer> {
++        self.run_by(meter, Some(seen))
++    }
++
++    fn run_by(&self, meter: &mut impl Meter, mut seen: Option<&mut dyn FnMut([usize; 3])>) -> Outcome<Answer> {
+         let size = |w: usize| self.flat.wires[w].size();
+         // For each table that was made: its wires, and its numbers unless it is used up.
+         let mut made: Vec<Option<Vec<Rational>>> = vec![];
+@@ -635,9 +658,11 @@ impl Ready {
+             let entries: usize = over.iter().map(|&w| size(w)).product();
+             let each: usize = sum.iter().map(|&w| size(w)).product();
+             meter.hold(entries);
+-            let mut out = Vec::with_capacity(entries);
++            // all of the table or nothing, and never if more or less than one wire is added up
++            let mut out = seen.as_mut().filter(|_| sum.len() == 1).and_then(|seen| on_lists(&values, &steps, &sizes, meter, seen)).unwrap_or_default();
++            out.reserve_exact(entries - out.len());
+             let (mut at, mut places) = (vec![0; all.len()], vec![0; tables.len()]);
+-            for _ in 0..entries {
++            for _ in out.len()..entries {
+                 let mut total: Option<Rational> = None;
+                 for _ in 0..each {
+                     let parts = || values.iter().zip(&places).map(|(v, &p)| &v[p]);
+@@ -689,6 +714,61 @@ impl Ready {
+     }
+ }
+ 
++/// The product of two tables with one wire between them that is added up, as in [`Ready::run`], but
++/// going only where both are above 0. The tables have no number below 0, as they come from
++/// arrows. `steps` and `sizes` are those of the loop there: first the wires that stay, and then
++/// the one that is added up.
++///
++/// This is only for a table that ends with the wire and one that starts with it, in any order,
++/// that share no other wire and read none twice, and only if the wires of the first come before
++/// those of the second in the result. It gives `None` for everything else, and also if reading
++/// both tables twice and making the products can take more steps than the loop. Nothing is
++/// allocated before that is known. The lists are made from these very numbers and dropped at the
++/// end, as another run of the plan can have its zeros at other places.
++fn on_lists(values: &[&[Rational]], steps: &[Vec<usize>], sizes: &[usize], meter: &mut impl Meter, seen: &mut dyn FnMut([usize; 3])) -> Option<Vec<Rational>> {
++    let (&[_, _], Some((&inner, kept))) = (values, sizes.split_last()) else { return None };
++    let fits = |&(a, b): &(usize, usize)| {
++        let high = steps[a][..kept.len()].iter().take_while(|&&s| s > 0).count();
++        let [rows, wide] = [&kept[..high], &kept[high..]].map(|s| s.iter().product::<usize>());
++        // how each wire moves in tables that are laid out like this
++        let far = |k: usize, end: usize| kept[k + 1..end].iter().product::<usize>();
++        let first = (0..kept.len()).map(|k| if k < high { far(k, high) * inner } else { 0 }).chain([1]);
++        let next = (0..kept.len()).map(|k| if k < high { 0 } else { far(k, kept.len()) }).chain([wide]);
++        let right = steps[a].iter().copied().eq(first) && steps[b].iter().copied().eq(next);
++        (right && values[a].len() == rows * inner && values[b].len() == inner * wide).then_some((values[a], values[b], rows, wide))
++    };
++    let (first, next, rows, wide) = [(0, 1), (1, 0)].iter().find_map(fits)?;
++    let read = 2 * (first.len() + next.len());
++    let most = (support::positive(first).count() * wide).min(support::positive(next).count() * rows);
++    if read + most >= rows * inner * wide {
++        return None;
++    }
++    // each row of the first table is read once, but one of the second for each way that leads to it
++    let lists: Vec<Vec<usize>> = next.chunks(wide).map(|row| support::positive(row).collect()).collect();
++    let (mut out, mut made) = (Vec::with_capacity(rows * wide), 0);
++    for row in first.chunks(inner) {
++        let mut totals: Vec<Option<Rational>> = vec![None; wide];
++        for h in support::positive(row) {
++            made += lists[h].len();
++            for &y in &lists[h] {
++                let product = &row[h] * &next[h * wide + y];
++                meter.multiply(&product);
++                match &mut totals[y] {
++                    Some(t) => {
++                        *t += product;
++                        meter.add(t);
++                    }
++                    none => *none = Some(product),
++                }
++            }
++        }
++        out.extend(totals.into_iter().map(|t| t.unwrap_or_else(rat_zero)));
++    }
++    let bytes = lists.iter().map(|l| std::mem::size_of_val(l) + l.capacity() * std::mem::size_of::<usize>()).sum();
++    seen([read, made, bytes]);
++    Some(out)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -1008,6 +1088,189 @@ mod tests {
+         }
+     }
+ 
++    /// Run on lists too. Gives the answer, how many products of two tables were done on lists, and
++    /// what they looked at together. The answer and all counts must be those of the plain run.
++    fn both_ways(ready: &Ready) -> (Answer, usize, [usize; 3]) {
++        let (mut plain, mut other, mut calls, mut all) = (Counts::default(), Counts::default(), 0, [0; 3]);
++        let want = ready.run(&mut plain).unwrap();
++        let found = ready.run_on_lists(&mut other, &mut |seen| {
++            calls += 1;
++            all.iter_mut().zip(seen).for_each(|(a, s)| *a += s);
++        });
++        assert_eq!(found.unwrap(), want);
++        assert_eq!(other, plain);
++        (want, calls, all)
++    }
++
++    /// A table with small whole numbers, each row to be divided by its total.
++    fn rows(from: &[Wire], to: &[Wire], rows: &[&[i64]]) -> Expr {
++        let row = |row: &&[i64]| row.iter().map(|&v| r(v, row.iter().sum())).collect();
++        Expr::table(from, to, &rows.iter().map(row).collect::<Vec<Vec<_>>>()).unwrap()
++    }
++
++    fn done(expr: &Expr, outputs: &[&str]) -> (Vec<Vec<Rational>>, usize, [usize; 3]) {
++        let question = Question::about(outputs);
++        let (_, ready) = compile(expr, &question, &Rules::all(), &Limits::default()).unwrap();
++        let (answer, calls, seen) = both_ways(&ready);
++        let want = expr.eager_answer(&expr.eager(&Limits::default()).unwrap(), &question).unwrap();
++        assert_eq!(want.differs(&answer), None);
++        (numbers(&answer), calls, seen)
++    }
++
++    /// The lists give the same answers and the same counts on every case that is there, also on
++    /// those where they are used for some products only.
++    #[test]
++    fn lists_change_no_answer() {
++        let limits = Limits::default();
++        let (mut runs, mut used) = (0, 0);
++        let mut look = |expr: &Expr, question: &Question, rules: &Rules| {
++            let Ok((plan, ready)) = compile(expr, question, rules, &limits) else { return };
++            if plan.estimate.multiplications <= Size::of(20_000) {
++                runs += 1;
++                used += usize::from(both_ways(&ready).1 > 0);
++            }
++        };
++        let all = Rule::ALL.map(|r| Rules::all().without(r)).into_iter().chain([Rules::all(), Rules::none()]).collect::<Vec<_>>();
++        for case in fixtures::small() {
++            let Model::Finite(expr) = &case.model else { continue };
++            all.iter().for_each(|rules| look(expr, &case.question, rules));
++        }
++        let mut g = Random { g: ChaCha8Rng::seed_from_u64(900), names: 0 };
++        for round in 0..200 {
++            let from: Vec<Wire> = (0..1 + g.below(2)).map(|_| g.wire()).collect();
++            let expr = g.steps(&from, 1);
++            let outputs: Vec<String> = expr.to().iter().map(Space::name).take(1 + round % 2).collect();
++            let question = Question::about(&outputs.iter().map(String::as_str).collect::<Vec<_>>());
++            all.iter().for_each(|rules| look(&expr, &question, rules));
++        }
++        // chains over up to 8 points, with one or two places above 0 in most rows
++        for _ in 0..200 {
++            let wires: Vec<Wire> = (0..3 + g.below(2)).map(|k| Space::numbered(&format!("w{k}"), 1 + g.below(8)).unwrap()).collect();
++            let step = |g: &mut Random, from: &Wire, to: &Wire| {
++                let row = |g: &mut Random| {
++                    let mut row = vec![0; to.size()];
++                    (0..1 + g.below(2)).for_each(|_| row[g.below(to.size())] += 1 + g.below(4) as i64);
++                    row
++                };
++                let table: Vec<Vec<i64>> = (0..from.size()).map(|_| row(g)).collect();
++                rows(&[from.clone()], &[to.clone()], &table.iter().map(Vec::as_slice).collect::<Vec<_>>())
++            };
++            let steps = wires.windows(2).map(|pair| step(&mut g, &pair[0], &pair[1])).collect();
++            let expr = Expr::then(steps).unwrap();
++            all.iter().for_each(|rules| look(&expr, &Question::about(&[&wires[wires.len() - 1].name()]), rules));
++        }
++        println!("{runs} runs, {used} with lists");
++        assert!(used >= 100, "only {used} of {runs} runs had a use for lists");
++    }
++
++    /// Two children of one hidden coin. If both copy it they always agree, and two coins do not,
++    /// though each child alone is the same. The lists may not take the children for independent.
++    #[test]
++    fn lists_keep_what_two_children_share() {
++        let points = |name: &str| Space::numbered(name, 8).unwrap();
++        // which side it is, and three bits that do not matter
++        let side = |from: &Wire, to: &Wire| rows(&[from.clone()], &[to.clone()], &[[1, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 1]].each_ref().map(|r| &r[..]));
++        let toss = |name: &str| rows(&[], &[bit(name)], &[&[1, 1]]);
++        let children = || Expr::beside(vec![side(&bit("p"), &points("s")), side(&bit("q"), &points("t"))]).unwrap();
++        let copied = Expr::then(vec![toss("h"), Expr::pick(&[bit("h")], &[("p", "h"), ("q", "h")]).unwrap(), children()]).unwrap();
++        let apart = Expr::then(vec![Expr::beside(vec![toss("p"), toss("q")]).unwrap(), children()]).unwrap();
++        let [(one, ..), (two, ..)] = [&copied, &apart].map(|expr| done(expr, &["s", "t"]));
++        let at = |row: &[Rational], s: usize, t: usize| row[8 * s + t].clone();
++        assert_eq!([at(&one[0], 0, 0), at(&one[0], 0, 7), at(&one[0], 7, 7)], [r(1, 2), r(0, 1), r(1, 2)]);
++        assert_eq!([at(&two[0], 0, 0), at(&two[0], 0, 7), at(&two[0], 7, 7)], [r(1, 4), r(1, 4), r(1, 4)]);
++        assert_eq!(done(&copied, &["s"]).0, done(&apart, &["s"]).0);
++    }
++
++    /// `to` moves each of 8 points to another one.
++    fn moved(from: &str, to: &str, by: impl Fn(usize) -> usize) -> Expr {
++        let [a, b] = [from, to].map(|name| Space::numbered(name, 8).unwrap());
++        let table: Vec<Vec<i64>> = (0..8).map(|x| (0..8).map(|y| i64::from(by(x) == y)).collect()).collect();
++        rows(&[a], &[b], &table.iter().map(Vec::as_slice).collect::<Vec<_>>())
++    }
++
++    /// One plan, and tables with zeros at other places. The lists are those of the tables of the run.
++    #[test]
++    fn a_plan_that_is_used_again_gets_its_own_lists() {
++        let limits = Limits::default();
++        let chain = |by: usize| Expr::then(vec![moved("x", "h", |x| (x + by) % 8), moved("h", "y", |h| h / 2)]).unwrap();
++        let question = Question::about(&["y"]);
++        let (plan, _) = compile(&chain(0), &question, &Rules::all(), &limits).unwrap();
++        for by in 0..8 {
++            let ready = ready(&chain(by), &plan, &limits).unwrap();
++            for _ in 0..2 {
++                let (answer, calls, [read, made, bytes]) = both_ways(&ready);
++                assert_eq!((calls, read, made), (1, 256, 8));
++                assert!(bytes >= 8 * (24 + 8));
++                let want: Vec<Vec<Rational>> = (0..8).map(|x| (0..8).map(|y| r(i64::from((x + by) % 8 / 2 == y), 1)).collect()).collect();
++                // the outputs 4 to 7 are never reached, and get an exact 0
++                assert_eq!(numbers(&answer), want);
++            }
++        }
++    }
++
++    /// Only the numbers say what may be skipped, and only the layout says where they are. Here `x`
++    /// and `y` have 8 points and stay, and `h` has 8 and is added up.
++    #[test]
++    fn lists_are_only_for_one_layout() {
++        let one: Vec<Rational> = (0..64).map(|k| r(i64::from(k / 8 == (k % 8 + 3) % 8), 1)).collect();
++        let other: Vec<Rational> = (0..64).map(|k| r(i64::from(k / 8 / 2 == k % 8), 1)).collect();
++        let twice: Vec<Rational> = one.iter().flat_map(|p| vec![p.clone(); 8]).collect();
++        let look = |values: &[&[Rational]], steps: &[Vec<usize>], sizes: &[usize]| on_lists(values, steps, sizes, &mut (), &mut |_| ());
++        // how `x`, `y` and `h` move in a table over `x, h`, and in one over `h, y`
++        let (first, next) = (vec![8, 0, 1], vec![0, 1, 8]);
++        let want: Vec<Rational> = (0..64).map(|k| (0..8).map(|h| &one[k / 8 * 8 + h] * &other[h * 8 + k % 8]).sum()).collect();
++        assert_eq!(look(&[&one, &other], &[first.clone(), next.clone()], &[8, 8, 8]).unwrap(), want);
++        // which of the two is named first does not matter
++        assert_eq!(look(&[&other, &one], &[next.clone(), first.clone()], &[8, 8, 8]).unwrap(), want);
++        for (what, values, steps) in [
++            ("the first is over h, x", [&one, &other], [vec![1, 0, 8], next.clone()]),
++            ("the second is over y, h", [&one, &other], [first.clone(), vec![0, 8, 1]]),
++            ("the result starts with y", [&one, &other], [vec![0, 8, 1], vec![1, 0, 8]]),
++            ("both have x", [&one, &other], [first.clone(), vec![8, 1, 64]]),
++            ("the first has x twice", [&twice, &other], [vec![72, 0, 1], next.clone()]),
++            ("the second has h twice", [&one, &twice], [first.clone(), vec![0, 1, 72]]),
++            ("the first does not have h", [&one, &other], [vec![8, 1, 0], next.clone()]),
++        ] {
++            assert_eq!(look(&[values[0], values[1]], &steps, &[8, 8, 8]), None, "{what}");
++        }
++        assert_eq!(look(&[&one], &[first.clone()], &[8, 8, 8]), None);
++        assert_eq!(look(&[&one, &other, &one], &[first.clone(), next, first], &[8, 8, 8]), None);
++    }
++
++    /// What the lists are not for is done by the loop, and nobody hears of lists.
++    #[test]
++    fn what_does_not_fit_is_done_by_the_loop() {
++        let points = |name: &str| Space::numbered(name, 8).unwrap();
++        let full: Vec<Vec<i64>> = (0..8).map(|x| (0..8).map(|y| 1 + (x + y) % 3).collect()).collect();
++        let full: Vec<&[i64]> = full.iter().map(Vec::as_slice).collect();
++        let dense = Expr::then(vec![rows(&[points("x")], &[points("h")], &full), rows(&[points("h")], &[points("y")], &full)]).unwrap();
++        assert_eq!(done(&dense, &["y"]).1, 0);
++        // one of the two is enough to skip most of it, but not if there is only one input
++        for expr in [
++            Expr::then(vec![rows(&[points("x")], &[points("h")], &full), moved("h", "y", |h| h)]).unwrap(),
++            Expr::then(vec![moved("x", "h", |h| h), rows(&[points("h")], &[points("y")], &full)]).unwrap(),
++        ] {
++            assert_eq!(done(&expr, &["y"]).1, 1);
++        }
++        let state = Expr::then(vec![rows(&[], &[points("h")], &[&[1, 0, 0, 0, 0, 0, 0, 0]]), moved("h", "y", |h| h)]).unwrap();
++        assert_eq!(done(&state, &["y"]).1, 0);
++
++        // the wire `x` is in both tables, or twice in one of them
++        let x = Space::numbered("x", 4).unwrap();
++        let copy = |names: &[(&str, &str)]| Expr::pick(&[x.clone()], names).unwrap();
++        let from_two = |a: &str, b: &str, to: &str| {
++            let table: Vec<Vec<i64>> = (0..16).map(|k| (0..4).map(|y| i64::from(y == (k / 4 + k) % 4)).collect()).collect();
++            rows(&[a, b].map(|n| Space::numbered(n, 4).unwrap()), &[Space::numbered(to, 4).unwrap()], &table.iter().map(Vec::as_slice).collect::<Vec<_>>())
++        };
++        let keep = |name: &str| Expr::identity(&[Space::numbered(name, 4).unwrap()]).unwrap();
++        let shared = Expr::then(vec![copy(&[("a", "x"), ("b", "x"), ("c", "x")]), Expr::beside(vec![from_two("a", "b", "h"), keep("c")]).unwrap(), from_two("h", "c", "y")]).unwrap();
++        assert_eq!(done(&shared, &["y"]).1, 0);
++        let last: Vec<Vec<i64>> = (0..4).map(|h| (0..4).map(|y| i64::from(h == y)).collect()).collect();
++        let last = rows(&[Space::numbered("h", 4).unwrap()], &[Space::numbered("y", 4).unwrap()], &last.iter().map(Vec::as_slice).collect::<Vec<_>>());
++        let twice = Expr::then(vec![copy(&[("a", "x"), ("b", "x")]), from_two("a", "b", "h"), last]).unwrap();
++        assert_eq!(done(&twice, &["y"]).1, 0);
++    }
++
+     fn step() -> Expr {
+         Expr::table(&[bit("s")], &[bit("s")], &[vec![r(9, 10), r(1, 10)], vec![r(2, 7), r(5, 7)]]).unwrap()
+     }
+diff --git a/crates/iprob/examples/relations/bench.rs b/crates/iprob/examples/relations/bench.rs
+index 241cef7..ce626b5 100644
+--- a/crates/iprob/examples/relations/bench.rs
++++ b/crates/iprob/examples/relations/bench.rs
+@@ -15,7 +15,7 @@
+ //! | time | what |
+ //! |---|---|
+ //! | `index` | getting ready: lists, or whole numbers, or marks for 0. Next to nothing for `arrow` |
+-//! | `plan` | the same for `compiler`, where it is the plan |
++//! | `plan` | the same for the ways of the compiler, where it is the plan, and lists made with it |
+ //! | `check` | the separate check of the plan of `compiler`, without writing the proof |
+ //! | `one` | one use of what is ready |
+ //! | `hundred` | 100 uses, with no answer kept |
+diff --git a/crates/iprob/examples/relations/compiler.rs b/crates/iprob/examples/relations/compiler.rs
+index 5804e37..fce522b 100644
+--- a/crates/iprob/examples/relations/compiler.rs
++++ b/crates/iprob/examples/relations/compiler.rs
+@@ -9,7 +9,6 @@ use crate::bench::Case;
+ use crate::expr::Expr;
+ use crate::finite::{self, Ready};
+ use crate::plan::{log2_up, refuse, Answer, Code, Counts, Estimate, Limits, Outcome, Question, Refusal, Rules, Size};
+-use crate::require;
+ use crate::support::positive;
+ use iprob::{rat_zero, Arrow, Rational, Space};
+ use iprob_symmetry::Relation;
+@@ -32,7 +31,8 @@ pub struct Work {
+     /// Operations that were carried out on two numbers, fractions or whole.
+     pub multiplications: u64,
+     pub additions: u64,
+-    /// What an index takes, by the sizes of its lists. 0 if there is none.
++    /// What an index takes, by the sizes of its lists. 0 if there is none. If each use makes its
++    /// own, it is the largest of them.
+     pub index_bytes: u64,
+ }
+ 
+@@ -45,17 +45,18 @@ pub type Use<'a, T> = Box<dyn Fn(&mut Work) -> Outcome<T> + 'a>;
+ /// |---|---|
+ /// | `arrow` | `Arrow::then`, the reference |
+ /// | `compiler` | the plan of `compile_exactly`, run by its own unchanged loop |
+-/// | `dense` | input, output, place in between, with a cheap test for 0. The loop of the compiler goes in the same order, but is for any tables and wires, and moves its counters at every place. So this is not that loop with another test |
++/// | `dense` | input, output, place in between, as the compiler does it, with a cheap test for 0 |
+ /// | `rows` | input, place in between, output, straight from the tables. A place that the input does not lead to is skipped with its whole row |
+ /// | `index` | the same, on lists of the places above 0 that are made first |
+ /// | `graph` | the same, on the lists of one `iprob_symmetry::Relation` |
+ /// | `whole` | `dense` in whole numbers |
+ /// | `rows, whole` | `rows` in whole numbers |
+ /// | `index, whole` | `index` in whole numbers |
++/// | `compiler, index` | the opt-in path of the compiler, on the same plan as `compiler`. It makes its lists in every use |
+ ///
+ /// `rows` makes no list, so what `index` gains must be a gain over `rows`. In whole numbers each
+ /// row of the first table has a denominator of its own, and the second table has one.
+-pub const WAYS: [&str; 9] = ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole"];
++pub const WAYS: [&str; 10] = ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole", "compiler, index"];
+ 
+ /// Get ready: plan, make an index, or change to whole numbers. All of this is timed once. The
+ /// `work` is for getting ready alone. A use gives one row for each input, in the order of its
+@@ -87,27 +88,31 @@ pub fn prepare<'a>(way: &str, first: &'a Arrow, next: &'a Arrow, limits: &Limits
+     let cells = (between * (inputs + outputs)) as u64;
+     Ok(match way {
+         "arrow" => Box::new(move |work| {
+-            // What the plain sum over every number takes. The library did that when the run was made.
+-            // It leaves out zeros since then, so with a newer library these three are too high.
++            // it multiplies and adds every number, 0 or not, and starts each sum from 0
+             let all = (inputs * between * outputs) as u64;
+             work.visited += all;
+             work.multiplications += all;
+             work.additions += all;
+             Ok(first.then(next)?.kernel().rows().to_vec())
+         }),
+-        "compiler" => {
+-            let ready = planned(first, next, limits)?;
++        "compiler" | "compiler, index" => {
++            let (ready, on_lists) = (planned(first, next, limits)?, way == "compiler, index");
+             // Its loop does not say what it looks at, so this is worked out from how it goes. It
+             // reads the second number only if the first is not 0. After the product it copies the
+             // whole table, with another test for 0, before that is laid out.
+             let copied = inputs * outputs;
+             let led: usize = a.iter().map(|row| positive(row).count()).sum();
+-            let (scanned, visited) = (copied * between + led * outputs + copied, copied * between + copied);
++            let asked = if on_lists { between * (inputs + outputs) } else { 0 };
++            let loops = [asked + copied * between + led * outputs, copied * between, 0];
+             Box::new(move |work| {
+-                let mut counts = Counts::default();
+-                let Answer::Table { rows, .. } = ready.run(&mut counts)? else { unreachable!("a finite plan gives a table") };
+-                work.scanned += scanned as u64;
+-                work.visited += visited as u64;
++                let (mut counts, mut looked) = (Counts::default(), None);
++                let answer = if on_lists { ready.run_on_lists(&mut counts, &mut |seen| looked = Some(seen))? } else { ready.run(&mut counts)? };
++                let Answer::Table { rows, .. } = answer else { unreachable!("a finite plan gives a table") };
++                // without lists it was the loop, also if they were asked for, and seen not to pay
++                let [scanned, visited, bytes] = looked.unwrap_or(loops);
++                work.scanned += (scanned + copied) as u64;
++                work.visited += (visited + copied) as u64;
++                work.index_bytes = work.index_bytes.max(bytes as u64);
+                 work.multiplications += counts.multiplications;
+                 work.additions += counts.additions;
+                 Ok(rows.into_iter().map(|row| row.into_iter().map(|p| p.0).collect()).collect())
+@@ -299,16 +304,25 @@ pub fn check() -> Outcome<String> {
+     for id in crate::bench::cases(true)?.iter().filter(|id| id.starts_with("product/")) {
+         cases.push((id.clone(), Case::read(id)?.tables()?));
+     }
+-    let mut answers = 0;
++    let (mut answers, mut lists) = (0, 0);
+     for (name, [first, next]) in &cases {
+-        answers += compare(first, next).map_err(|why| Refusal { why: format!("{name}: {}", why.why), ..why })?;
++        let (compared, on_lists) = compare(first, next).map_err(|why| Refusal { why: format!("{name}: {}", why.why), ..why })?;
++        answers += compared;
++        lists += usize::from(on_lists);
+     }
+-    Ok(format!("{answers} answers of {} ways on {} pairs of tables are those of `Arrow::then`, number by number, and the counts are right", WAYS.len(), cases.len()))
++    require(0 < lists && lists < cases.len(), || "the compiler has to take lists for some pairs, and the loop for others".into())?;
++    Ok(format!("{answers} answers of {} ways on {} pairs of tables are those of `Arrow::then`, number by number, and the counts are right. The compiler took lists for {lists} pairs", WAYS.len(), cases.len()))
++}
++
++fn require(holds: bool, what: impl FnOnce() -> String) -> Outcome<()> {
++    if holds { Ok(()) } else { refuse(Code::Malformed, what()) }
+ }
+ 
+ /// Do these tables in all ways. The counts are compared with ones that are made here by looking
+-/// at every input, place in between and output. Gives how many answers were compared.
+-fn compare(first: &Arrow, next: &Arrow) -> Outcome<usize> {
++/// at every input, place in between and output.
++///
++/// Gives how many answers were compared, and if the compiler took lists.
++fn compare(first: &Arrow, next: &Arrow) -> Outcome<(usize, bool)> {
+     let limits = Limits::default();
+     let want = first.then(next)?;
+     let [inputs, between, outputs] = [first.source(), first.target(), next.target()].map(Space::size);
+@@ -318,30 +332,38 @@ fn compare(first: &Arrow, next: &Arrow) -> Outcome<usize> {
+         led += u64::from(first.at(x)[h] != zero);
+         products += u64::from(first.at(x)[h] != zero && next.at(h)[y] != zero);
+     }
++    let below = next.kernel().rows().iter().flatten().filter(|p| **p != zero).count() as u64;
+     let made = want.kernel().rows().iter().flatten().filter(|p| **p != zero).count() as u64;
+     let [all, copied, cells] = [inputs * between * outputs, inputs * outputs, between * (inputs + outputs)].map(|n| n as u64);
++    let mut on_lists = false;
+     for way in WAYS {
+         let (mut before, mut work) = (Work::default(), Work::default());
+         let ready = prepare(way, first, next, &limits, &mut before)?;
+         for _ in 0..2 {
+             work = Work::default();
+             let found = ready(&mut work)?;
+-            require(found == want.kernel().rows(), &format!("`{way}` gives other fractions than `arrow`"))?;
++            require(found == want.kernel().rows(), || format!("`{way}` gives other fractions than `arrow`"))?;
+         }
++        // the compiler takes lists only if they can save something
++        let (read, most) = (2 * cells, led.min(below * inputs as u64));
++        let lists = way == "compiler, index" && read + most < all;
++        on_lists |= lists;
+         let looked = match way {
+             "arrow" => [0, all],
++            _ if lists => [read + copied, products + copied],
+             "compiler" => [all + led + copied, all + copied],
++            "compiler, index" => [cells + all + led + copied, all + copied],
+             "dense" | "whole" => [all + led, all],
+             "rows" | "rows, whole" => [(inputs * between) as u64 + led, led],
+             _ => [0, products],
+         };
+         let done = if way == "arrow" { [all, all] } else { [products, products - made] };
+-        require([work.scanned, work.visited, work.multiplications, work.additions] == [looked[0], looked[1], done[0], done[1]], &format!("`{way}` counts {work:?}"))?;
++        require([work.scanned, work.visited, work.multiplications, work.additions] == [looked[0], looked[1], done[0], done[1]], || format!("`{way}` counts {work:?}"))?;
+         let listed = ["index", "graph", "index, whole"].contains(&way);
+         let turned = way.ends_with("whole");
+-        require(before.scanned == cells * (u64::from(listed) + u64::from(turned)) && (before.index_bytes > 0) == listed && work.index_bytes == 0, &format!("`{way}` counts {before:?} for getting ready, and {work:?}"))?;
++        require(before.scanned == cells * (u64::from(listed) + u64::from(turned)) && (before.index_bytes > 0) == listed && (work.index_bytes > 0) == lists, || format!("`{way}` counts {before:?} for getting ready, and {work:?}"))?;
+     }
+-    Ok(2 * WAYS.len())
++    Ok((2 * WAYS.len(), on_lists))
+ }
+ 
+ /// Pairs of tables that are easy to get wrong.
+diff --git a/crates/iprob/examples/relations/manifest.json b/crates/iprob/examples/relations/manifest.json
+index e3d8ac5..cd5bca6 100644
+--- a/crates/iprob/examples/relations/manifest.json
++++ b/crates/iprob/examples/relations/manifest.json
+@@ -8,7 +8,7 @@
+   "samples": 7,
+   "calls": 100,
+   "ways": {
+-    "product": ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole"],
++    "product": ["arrow", "compiler", "dense", "rows", "index", "graph", "whole", "rows, whole", "index, whole", "compiler, index"],
+     "parts": ["joining", "relabel", "smaller", "joining, levels", "onwards, levels", "relabel, levels", "smaller, levels"]
+   },
+   "reading": [
+@@ -17,8 +17,7 @@
+     "Deterministic is `one`, two successors is `two`, a sparse pair with a dense product is `spread`. `even` was added: it is as full as `quarter`, with equal row totals.",
+     "60 s and 512 MiB are for one process with one thread: making the case, getting ready, a use that warms up, one use, and 100 uses if they fit into 5 s.",
+     "Each way is measured seven times for each seed, in turns. A way that is refused or stopped once is not tried again for that seed, and has no total.",
+-    "The run may be done in pieces, but never two cases at the same time.",
+-    "Changed after the frozen run: the way `compiler, index` is gone from `ways`, as the run gave it no regime. All below is as it was frozen. `evidence/run` has the frozen manifest and all ten ways."
++    "The run may be done in pieces, but never two cases at the same time."
+   ],
+   "metrics": ["index", "plan", "check", "one", "hundred", "scanned", "visited", "multiplications", "additions", "index_bytes", "peak_kib", "output"],
+   "criteria": {
+diff --git a/crates/iprob/examples/relations/support.rs b/crates/iprob/examples/relations/support.rs
+index 30679a4..c573a1e 100644
+--- a/crates/iprob/examples/relations/support.rs
++++ b/crates/iprob/examples/relations/support.rs
+@@ -12,6 +12,9 @@
+ //! | exactly t steps | [`reached`] t times; for no steps it is the start itself |
+ //! | any number of steps | add what is [`reached`] to the start until nothing is new |
+ //! | one step or more | the same, but starting from what is [`reached`] first |
++//!
++//! Outside its tests this file uses nothing but `iprob` and the number types, and gives back `iprob::Result`. So
++//! another example can include the same file.
+ 
+ use iprob::{Arrow, Error, Rational, Result};
+ use std::collections::BTreeSet;
+@@ -24,7 +27,7 @@ fn above(p: &Rational) -> bool {
+ 
+ /// The places of a row that are above 0, going up. A row of chances has nothing below 0. In other
+ /// rows a number below 0 is left out too, so this must not be used to skip terms of a sum there.
+-pub fn positive(row: &[Rational]) -> impl Iterator<Item = usize> + '_ {
++pub fn positive(row: &[Rational]) -> impl Iterator<Item = usize> + Clone + '_ {
+     row.iter().enumerate().filter(|(_, p)| above(p)).map(|(k, _)| k)
+ }
+ 
