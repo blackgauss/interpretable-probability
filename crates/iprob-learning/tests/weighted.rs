@@ -171,3 +171,67 @@ fn ignored_row_scaled_to_i128_min_cannot_change_fit() {
     .unwrap();
     assert_eq!(m.to_value()["trees"][0]["threshold"], "3/4");
 }
+
+#[test]
+fn exact_rational_stump_matches_direct_residuals() {
+    // An independent search over all cuts. Evaluate individual residuals
+    // rather than the prefix-gain formula used by the native implementation.
+    for seed in 1..=12 {
+        let x: Vec<_> = (0..11)
+            .map(|i| vec![r(i % 4), r((i * 3 + seed) % 5)])
+            .collect();
+        let y: Vec<_> = (0..11).map(|i| r((i * seed + 3) % 7) / r(5)).collect();
+        let w: Vec<_> = (0..11)
+            .map(|i| r(1 + (i * seed) % 8) / r(2 + i % 3))
+            .collect();
+        let m = Model::fit_weighted(
+            vec!["a".into(), "b".into()],
+            &x,
+            &y,
+            Some(&w),
+            None,
+            Task::Regression,
+            Config {
+                max_depth: 1,
+                min_leaf: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Some populations have insufficient mass for two legal children.
+        let mean = y.iter().zip(&w).map(|(y, w)| y * w).sum::<Q>() / w.iter().sum::<Q>();
+        let null_loss = y
+            .iter()
+            .zip(&w)
+            .map(|(y, w)| w * (y - &mean) * (y - &mean))
+            .sum::<Q>();
+        let mut best = (null_loss, vec![mean; 11]);
+        for (j, k) in [(0, 4), (1, 5)] {
+            for cut in 0..k - 1 {
+                let side = |i: usize| usize::from(x[i][j] > r(cut));
+                let mut mass = [r(0), r(0)];
+                let mut sum = [r(0), r(0)];
+                for i in 0..11 {
+                    mass[side(i)] += &w[i];
+                    sum[side(i)] += &w[i] * &y[i];
+                }
+                if mass.iter().any(|v| v < &r(2)) {
+                    continue;
+                }
+                let predicted: Vec<_> = (0..11).map(|i| &sum[side(i)] / &mass[side(i)]).collect();
+                let loss: Q = (0..11)
+                    .map(|i| {
+                        let e = &predicted[i] - &y[i];
+                        &w[i] * &e * &e
+                    })
+                    .sum();
+                if loss < best.0 {
+                    best = (loss, predicted)
+                }
+            }
+        }
+        for (row, expected) in x.iter().zip(best.1) {
+            assert_eq!(m.predict(row).unwrap(), [expected]);
+        }
+    }
+}

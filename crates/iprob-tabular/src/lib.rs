@@ -39,6 +39,16 @@ impl Population {
         Ok(Self { ids, weights })
     }
 
+    // Evaluation works only on active rows, unlike evidence-bearing training.
+    fn active_weights(&self) -> Option<std::borrow::Cow<'_, [Rational]>> {
+        self.weights.as_ref().map(|w| {
+            if w.len() == self.ids.len() {
+                std::borrow::Cow::Borrowed(w.as_slice())
+            } else {
+                std::borrow::Cow::Owned(self.ids.iter().map(|&i| w[i].clone()).collect())
+            }
+        })
+    }
     fn sample(
         &self,
         d: &Dataset,
@@ -362,10 +372,7 @@ impl Fitted {
         let pop = Population::new(d, weight)?;
         let view = d.view(&pop.ids)?;
         let info = view.information(field)?;
-        let weights = pop
-            .weights
-            .as_ref()
-            .map(|w| pop.ids.iter().map(|&i| w[i].clone()).collect::<Vec<_>>());
+        let weights = pop.active_weights();
         let predictions = self.predictions_for(d, &pop.ids)?;
         let decision =
             iprob_learning::evaluation::evaluate(&info, &predictions, weights.as_deref(), utility)?;
@@ -421,10 +428,7 @@ impl Fitted {
                 }
             })
             .collect::<Result<Vec<_>>>()?;
-        let weights = pop
-            .weights
-            .as_ref()
-            .map(|w| pop.ids.iter().map(|&i| w[i].clone()).collect::<Vec<_>>());
+        let weights = pop.active_weights();
         iprob_learning::evaluation::score(
             self.model.task(),
             &self.predictions_for(d, &pop.ids)?,

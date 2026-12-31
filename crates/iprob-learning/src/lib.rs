@@ -461,6 +461,10 @@ impl Model {
         Ok(m)
     }
     fn at_depth(&self, row: &[Q], depth: usize) -> Vec<Q> {
+        // A one-component mixture is already normalized.
+        if let [tree] = self.trees.as_slice() {
+            return tree.visit(row, depth, |_, _, _| {}).prediction.clone();
+        }
         let mut a = vec![rat_zero(); self.task.width()];
         for tree in &self.trees {
             for (sum, y) in a
@@ -556,15 +560,28 @@ impl Model {
     }
     pub fn explain(&self, row: &[Q]) -> Result<Value> {
         self.check(row)?;
-        let components:Vec<_>=self.trees.iter().map(|t|{
-            let mut path=vec![];
-            let leaf=t.visit(row,self.depth,|j,h,gt|path.push(json!({"feature":self.names[j],"column":j,"value":row[j].to_string(),"operator":if gt{">"}else{"<="},"threshold":h.to_string()})));
-            let row_weights:Vec<_>=leaf.rows.iter().map(|&i|self.masses.as_ref().map_or_else(||"1".to_string(),|w|w[i].to_string())).collect();
-            json!({"mass":leaf.mass.to_string(),"row_weights":row_weights,"excluded_mass":(&t.mass-&leaf.mass).to_string(),"path":path,"leaf":leaf.id,"rows":leaf.rows,"n":leaf.n,"sum":qs(&leaf.sum),"prediction":qs(&leaf.prediction),"excluded":t.n-leaf.n})
+        let components: Vec<_> = self.trees.iter().map(|t| {
+            let mut path = vec![];
+            let leaf = t.visit(row, self.depth, |j, h, gt| {
+                path.push(json!({
+                    "feature": self.names[j], "column": j, "value": row[j].to_string(),
+                    "operator": if gt { ">" } else { "<=" }, "threshold": h.to_string()
+                }));
+            });
+            let row_weights: Vec<_> = leaf.rows.iter().map(|&i| {
+                self.masses.as_ref().map_or_else(|| "1".to_string(), |w| w[i].to_string())
+            }).collect();
+            json!({
+                "mass": leaf.mass.to_string(), "row_weights": row_weights,
+                "excluded_mass": (&t.mass - &leaf.mass).to_string(),
+                "path": path, "leaf": leaf.id, "rows": leaf.rows, "n": leaf.n,
+                "sum": qs(&leaf.sum), "prediction": qs(&leaf.prediction), "excluded": t.n - leaf.n
+            })
         }).collect();
-        Ok(
-            json!({"components":components,"weight":(r(1)/r(self.trees.len())).to_string(),"prior":qs(&self.prior),"prior_weight":self.weight,"prediction":qs(&self.predict(row)?)}),
-        )
+        Ok(json!({
+            "components": components, "weight": (r(1)/r(self.trees.len())).to_string(),
+            "prior": qs(&self.prior), "prior_weight": self.weight, "prediction": qs(&self.predict(row)?)
+        }))
     }
     pub fn summary(&self) -> Value {
         fn leaves(n: &Node) -> usize {
@@ -572,7 +589,16 @@ impl Model {
                 .as_ref()
                 .map_or(1, |s| s.children.iter().map(leaves).sum())
         }
-        json!({"training_mass":self.trees[0].mass.to_string(),"manual":self.manual,"tolerance":self.tolerance.as_ref().map(Q::to_string),"selected_depth":self.selected_depth,"best_loss":self.history.iter().min().map(Q::to_string),"depth":self.depth,"trees":self.trees.len(),"leaves":self.trees.iter().map(leaves).sum::<usize>(),"training_rows":self.trees[0].n,"history":qs(&self.history),"prior":qs(&self.prior),"prior_weight":self.weight})
+        json!({
+            "training_mass": self.trees[0].mass.to_string(), "manual": self.manual,
+            "tolerance": self.tolerance.as_ref().map(Q::to_string),
+            "selected_depth": self.selected_depth,
+            "best_loss": self.history.iter().min().map(Q::to_string),
+            "depth": self.depth, "trees": self.trees.len(),
+            "leaves": self.trees.iter().map(leaves).sum::<usize>(),
+            "training_rows": self.trees[0].n, "history": qs(&self.history),
+            "prior": qs(&self.prior), "prior_weight": self.weight
+        })
     }
     pub fn to_value(&self) -> Value {
         let mut v = self.summary();
