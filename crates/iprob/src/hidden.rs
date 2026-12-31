@@ -436,12 +436,45 @@ impl HiddenClass {
     /// The best end of a climb from each of `tries` random starts, the rounds it took and
     /// whether it settled. `extra` is added to how often each entry was used.
     fn climb(&self, cases: &Cases, extra: f64, tries: usize, seed: u64) -> Result<(Tables, usize, bool)> {
-        const ROUNDS: usize = 2_000;
+        self.climb_until(cases, extra, tries, seed, 2_000)
+    }
+
+    /// Per-row log probabilities in input order, reusing one elimination plan per prefix length.
+    pub fn log_probabilities(&self, model: &Diagram, rows: &[Vec<usize>]) -> Result<Vec<f64>> {
+        let cases = self.cases(rows)?;
+        let arrows = self.arrows(model)?;
+        let mut room = Room::default();
+        Ok(rows.iter().map(|row| cases.plans[&row.len()].run(&arrows, row, None, &mut room)).collect())
+    }
+
+    /// Fit sparse observations with a half-count per entry and a per-start round limit.
+    /// Returns the positive rounded diagram, rounds, convergence flag and maximum
+    /// absolute change in any entry from the winning numerical parameters.
+    pub fn learn_smoothed(&self, rows: &[Vec<usize>], tries: usize, seed: u64, limit: usize)
+        -> Result<(Diagram, usize, bool, f64)>
+    {
+        if !(1..=2000).contains(&limit) || !(1..=64).contains(&tries) {
+            return Err(Error::Malformed("expected 1–2000 rounds and 1–64 starts".into()));
+        }
+        let cases = self.cases(rows)?;
+        let (tables, rounds, settled) = self.climb_until(&cases, 0.5, tries, seed, limit)?;
+        let model = self.rounded(&tables, 1)?;
+        let exported = self.arrows(&model)?;
+        let mut drift = 0.0_f64;
+        for (i, &a) in self.class.same.iter().enumerate() {
+            for (p, q) in tables[a].iter().zip(&exported[i]) {
+                drift = drift.max((p - q).abs());
+            }
+        }
+        Ok((model, rounds, settled, drift))
+    }
+
+    fn climb_until(&self, cases: &Cases, extra: f64, tries: usize, seed: u64, limit: usize) -> Result<(Tables, usize, bool)> {
         let g = &mut ChaCha8Rng::seed_from_u64(seed);
         let starts: Vec<Tables> = (0..tries).map(|_| self.start(g)).collect();
         let one = |mut arrows: Tables| {
             let mut before = f64::NEG_INFINITY;
-            for round in 0..ROUNDS {
+            for round in 0..limit {
                 let (score, counts) = self.expect(&arrows, cases);
                 let score = score + self.favour(&arrows, extra) / cases.total;
                 if score - before < 1e-10 {
@@ -450,7 +483,7 @@ impl HiddenClass {
                 before = score;
                 self.correct(&mut arrows, &counts, extra);
             }
-            (self.average(&arrows, cases) + self.favour(&arrows, extra) / cases.total, arrows, ROUNDS, false)
+            (self.average(&arrows, cases) + self.favour(&arrows, extra) / cases.total, arrows, limit, false)
         };
         let ends: Vec<_> = starts.into_iter().map(one).collect();
         let best = ends.into_iter().reduce(|a, b| if b.0 > a.0 { b } else { a });

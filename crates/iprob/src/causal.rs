@@ -47,6 +47,11 @@ pub struct Diagram {
 }
 
 impl Diagram {
+    /// Stored local mechanism including unreachable parent rows.
+    pub fn mechanism(&self, name: &str) -> Result<&Arrow> {
+        Ok(&self.variables[self.find(name)?].arrow)
+    }
+
     /// A diagram without variables.
     pub fn new() -> Self {
         Self::default()
