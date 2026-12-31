@@ -2,6 +2,7 @@
 //! by side and one after the other. Which parts have to be worked out depends on what is asked.
 //!
 //! ```bash
+//! cargo run --release --example compile_exactly -- trained > proof.json  # bounded prediction after training
 //! cargo run --release --example compile_exactly -- demo          # one model and two questions
 //! cargo run --release --example compile_exactly -- check         # every part against slower ways
 //! cargo run --release --example compile_exactly -- pilot DIR     # only the smallest sizes
@@ -30,6 +31,7 @@ mod neural;
 mod plan;
 mod repeat;
 mod stronger;
+mod trained;
 mod verify;
 
 use bench::Expected;
@@ -40,12 +42,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use verify::{replay, Verdict};
 
-const USAGE: &str = "say `demo`, `check`, `pilot DIR`, `run DIR`, `verify DIR`, `follow DIR`, `cases`, `one CASE`, `plan FILE`, `replay FILE` or `manifest FILE`";
+const USAGE: &str = "say `trained`, `demo`, `check`, `pilot DIR`, `run DIR`, `verify DIR`, `follow DIR`, `cases`, `one CASE`, `plan FILE`, `replay FILE` or `manifest FILE`";
 
 fn main() -> Outcome<()> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["demo"] => demo(),
+        ["trained"] => show(&trained::proof()?),
         ["check"] => check(),
         ["pilot", directory] => bench::run(Path::new(directory), true),
         ["run", directory] => bench::run(Path::new(directory), false),
