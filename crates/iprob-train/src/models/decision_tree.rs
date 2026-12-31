@@ -192,7 +192,7 @@ fn grow_int(
         // Mean: (total_sum / scale) / n.
         value: Rational::new(total_sum.into(), (scale * n as i128).into()),
     };
-    if depth >= max_depth || n < 2 * min_leaf {
+    if depth >= max_depth || n / 2 < min_leaf {
         return leaf();
     }
     let mut best: Option<BestIntSplit> = None;
@@ -628,6 +628,17 @@ mod tests {
         let tree = fitted.root.to_value();
         assert_eq!(tree["threshold"], json!("1/2"));
         assert_eq!(tree["right"], json!({"leaf": "3"}));
+    }
+
+    #[test]
+    fn oversized_min_leaf_makes_one_group_without_overflow() {
+        let tree = fit_tree(
+            vec![vec![rat_int(0)], vec![rat_int(1)]],
+            vec![rat_int(0), rat_int(1)],
+            1,
+            usize::MAX,
+        );
+        assert_eq!(tree.structure(), json!({"leaf": "1/2"}));
     }
 
     #[test]

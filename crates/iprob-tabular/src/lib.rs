@@ -41,6 +41,19 @@ impl Fitted {
         validation: Option<&Dataset>,
         cfg: Config,
     ) -> Result<Self> {
+        Self::fit_bounded(train, target, regression, validation, cfg, 10_000_000)
+    }
+
+    /// Check the combined size of encoded fit and validation tables before
+    /// allocating them. This count excludes evidence, labels and fit workspaces.
+    pub fn fit_bounded(
+        train: &Dataset,
+        target: &str,
+        regression: bool,
+        validation: Option<&Dataset>,
+        cfg: Config,
+        max_cells: usize,
+    ) -> Result<Self> {
         let t = train.column(target)?;
         let mut classes = vec![];
         if !regression {
@@ -58,6 +71,14 @@ impl Fitted {
             .cloned()
             .collect();
         let encoder = Encoder::fit(train, &(0..train.len()).collect::<Vec<_>>(), &features)?;
+        let cells = train
+            .len()
+            .checked_add(validation.map_or(0, Dataset::len))
+            .and_then(|n| n.checked_mul(encoder.names().len()))
+            .ok_or("encoded size overflow")?;
+        if cells > max_cells {
+            return Err(format!("{cells} encoded cells exceed budget {max_cells}. Check identifier columns or increase --max-cells"));
+        }
         let (x, y) = sample(train, &encoder, target, &classes)?;
         let val = validation
             .map(|v| sample(v, &encoder, target, &classes))

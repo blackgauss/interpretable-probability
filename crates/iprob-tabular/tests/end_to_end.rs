@@ -72,3 +72,11 @@ fn value_and_prefix_are_empirical() {
     v["target"] = json!("x");
     assert!(Fitted::from_value(&v).is_err());
 }
+
+#[test]
+fn reject_large_one_hot_before_materialization() {
+    let d = Dataset::from_csv("id,y\na,0\nb,1\nc,1").unwrap();
+    assert!(Fitted::fit_bounded(&d, "y", false, None, Config::default(), 8).is_err());
+    assert!(Fitted::fit_bounded(&d, "y", false, None, Config::default(), 9).is_ok());
+    assert!(Fitted::fit_bounded(&d, "y", false, Some(&d), Config::default(), 17).is_err());
+}

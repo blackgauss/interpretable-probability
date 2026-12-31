@@ -17,7 +17,7 @@ fn read(file: &str) -> Result<Fitted> {
         .map_err(|e| e.to_string())?;
     Fitted::from_value(&v)
 }
-const HELP:&str="iprob-tabular fit TRAIN.csv TARGET MODEL.json [--validation VAL.csv] [--regression] [--depth N] [--trees N] [--min-leaf N] [--prior N] [--tolerance DECIMAL] [--seed N]\niprob-tabular predict MODEL.json DATA.csv [--exact]\niprob-tabular explain MODEL.json DATA.csv ROW_INDEX\niprob-tabular describe MODEL.json DATA.csv ROW_INDEX\niprob-tabular inspect MODEL.json\niprob-tabular event MODEL.json DATA.csv ROW_INDEX CLASS\niprob-tabular simplify MODEL.json DEPTH OUTPUT.json\niprob-tabular value MODEL.json REFERENCE.csv FIELD\niprob-tabular split DATA.csv group|time|shuffle FIELD TRAIN_BLOCKS VALIDATION_BLOCKS SEED";
+const HELP:&str="iprob-tabular fit TRAIN.csv TARGET MODEL.json [--validation VAL.csv] [--regression] [--depth N] [--trees N] [--min-leaf N] [--prior N] [--max-cells N] [--tolerance DECIMAL] [--seed N]\niprob-tabular predict MODEL.json DATA.csv [--exact]\niprob-tabular explain MODEL.json DATA.csv ROW_INDEX\niprob-tabular describe MODEL.json DATA.csv ROW_INDEX\niprob-tabular inspect MODEL.json\niprob-tabular event MODEL.json DATA.csv ROW_INDEX CLASS\niprob-tabular simplify MODEL.json DEPTH OUTPUT.json\niprob-tabular value MODEL.json REFERENCE.csv FIELD\niprob-tabular split DATA.csv group|time|shuffle FIELD TRAIN_BLOCKS VALIDATION_BLOCKS SEED";
 fn run(args: &[String]) -> Result<Value> {
     let a: Vec<_> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
@@ -44,6 +44,7 @@ fn run(args: &[String]) -> Result<Value> {
             let mut cfg = Config::default();
             let mut validation = None;
             let mut reg = false;
+            let mut cells = 10_000_000;
             let mut opts = flags.iter().copied();
             while let Some(k) = opts.next() {
                 if k == "--regression" {
@@ -59,13 +60,15 @@ fn run(args: &[String]) -> Result<Value> {
                     "--depth" => cfg.max_depth = n()?,
                     "--trees" => cfg.trees = n()?,
                     "--min-leaf" => cfg.min_leaf = n()?,
+                    "--max-cells" => cells = n()?,
                     "--prior" => cfg.prior_weight = n()?,
                     "--tolerance" => cfg.tolerance = number(v)?,
                     "--seed" => cfg.seed = v.parse().map_err(|_| "invalid seed")?,
                     _ => return Err(format!("unknown option {k}")),
                 }
             }
-            let model = Fitted::fit(&csv(train)?, target, reg, validation.as_ref(), cfg)?;
+            let model =
+                Fitted::fit_bounded(&csv(train)?, target, reg, validation.as_ref(), cfg, cells)?;
             save(&model, path)
         }
         ["simplify", path, depth, out] => save(

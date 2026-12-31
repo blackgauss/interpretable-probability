@@ -60,7 +60,7 @@ class Estimator:
     def fit(self, data, target, *, validation=None):
         args = ["--regression"] if self.regression else []
         for key, value in self.params.items():
-            if key not in {"depth", "min_leaf", "trees", "prior", "tolerance", "seed"}:
+            if key not in {"depth", "min_leaf", "trees", "prior", "tolerance", "seed", "max_cells"}:
                 raise ValueError(f"unknown parameter {key}")
             args.extend(["--" + key.replace("_", "-"), value])
         with tempfile.TemporaryDirectory() as tmp:
