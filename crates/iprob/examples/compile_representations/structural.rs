@@ -1,10 +1,10 @@
 //! A question about the sum of many independent draws, without a table over all of them.
 //!
-//! | here | two callers | nearest operation | what that lacks |
+//! | here | callers | nearest operation | what that lacks |
 //! |---|---|---|---|
-//! | [`fewest`] | [`classes`], the tests | `refine::stable` | a count has no table for one more: that would have a row for every count and a column for every count. And the largest count has no next one, so there is nothing to split it by |
-//! | [`breaks`] | [`on_classes`], the tests | `quotient::factor` | the largest count, which has no next one |
-//! | [`on_classes`] | [`classes`], and whoever has a map already | `hierarchy::rebuild` | an expression with all counts to start from |
+//! | [`fewest`] | [`classes`]. It stands alone only so that the tests can try it against all partitions | `refine::stable` | a count has no table for one more: that would have a row for every count and a column for every count. And the largest count has no next one, so there is nothing to split it by |
+//! | [`breaks`] | [`on_classes`]. It stands alone for the same reason | `quotient::factor` | the largest count, which has no next one |
+//! | [`on_classes`] | [`classes`], and `compile::add_up` with every count on its own | `hierarchy::rebuild` | an expression with all counts to start from |
 //!
 //! **Why this is no `Expr`.** An `Expr` has to give a running count its own wire, and the table that adds one more
 //! draw has a number for every count before, every value and every count after. See the test in `tests.rs`: with

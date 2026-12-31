@@ -32,16 +32,17 @@ use std::collections::BTreeMap;
 
 type Checked<T> = Result<T, Verdict>;
 
-/// Bytes of a record.
+/// Bytes of a certificate.
 const MOST_BYTES: usize = 64 << 20;
 /// Numbers in the tables of the model as given.
 const MOST_NUMBERS: usize = 100_000_000;
 /// Bytes for one proof while the old checker looks at it, by the guess of [`Shape::held`].
-const MOST_HELD: usize = 400 << 20;
+const MOST_HELD: usize = 360 << 20;
 /// Lists and objects inside each other. `serde_json` reads no more.
 const DEEPEST: usize = 127;
-/// Signs of one fraction. To read one takes the square of this.
-const LONGEST: usize = 1 << 17;
+/// Signs of one name or fraction. To read a fraction takes up to the square of this. The old planner stops at 2^18 bits
+/// above and below, which is less.
+const LONGEST: usize = 160_000;
 
 fn no<T>(why: impl Into<String>) -> Checked<T> {
     Err(Rejected(why.into()))
@@ -66,9 +67,9 @@ pub fn about(text: &str, program: &str, question: &Value) -> Verdict {
     verdict(if text.starts_with(r#"{"format":"#) { check(text, Some((program, question))) } else { plain(text, program, question) })
 }
 
-/// Whether what the record says of its own program and question is right.
+/// Whether what a certificate says of its own program and question is right.
 pub fn replay(text: &str) -> Verdict {
-    verdict(check(text, None))
+    verdict(if text.starts_with(r#"{"format":"#) { check(text, None) } else { held(text).and_then(|proof| old(&proof)) })
 }
 
 /// A proof of the old planner about the model as given.
@@ -77,6 +78,7 @@ fn plain(text: &str, program: &str, question: &Value) -> Checked<usize> {
     ensure(proof["question"] == *question, || "the proof is about another question than the one that was asked".into())?;
     let Program::Expr(tree) = read(program)? else { return no("a plain proof cannot be about a sum") };
     let same = tree.same(&proof["model"]["finite"], &mut vec![], &mut Cuts::default());
+    drop(tree);
     same.or_else(|_| no("the proof is about another model than the one that was given"))?;
     old(&proof)
 }
@@ -89,12 +91,14 @@ fn old(proof: &Value) -> Checked<usize> {
     }
 }
 
+fn sized(text: &str) -> Checked<()> {
+    if text.len() > MOST_BYTES { too_much(format!("a certificate of more than {MOST_BYTES} bytes is not checked")) } else { Ok(()) }
+}
+
 fn check(text: &str, given: Option<(&str, &Value)>) -> Checked<usize> {
-    if text.len() > MOST_BYTES {
-        return too_much(format!("a record of more than {MOST_BYTES} bytes is not checked"));
-    }
+    sized(text)?;
     let lines = Lines::read(text)?;
-    let question: Value = read(lines.question)?;
+    let question = held(lines.question)?;
     if let Some((program, asked)) = given {
         ensure(question == *asked, || "the record is about another question than the one that was asked".into())?;
         ensure(lines.program == program, || "the record is about another model than the one that was given".into())?;
@@ -113,11 +117,11 @@ fn check(text: &str, given: Option<(&str, &Value)>) -> Checked<usize> {
     // proof says that a model has an answer, whatever the other proofs say, and all are checked before the end.
     let answers = lines.proofs.iter().map(|p| Ok(read::<Answered>(p)?.answer)).collect::<Checked<Vec<_>>>()?;
     let parts: Vec<Part> = read(lines.parts)?;
-    order(&parts, answers.len())?;
+    let having = order(&parts, answers.len())?;
     let last = parts.len() - 1;
-    for (n, text) in lines.proofs.iter().enumerate() {
+    for (text, having) in lines.proofs.iter().zip(having) {
         let proof = held(text)?;
-        for (k, part) in parts.iter().enumerate().filter(|(_, part)| part.proof == n) {
+        for (k, part) in having.into_iter().map(|k| (k, &parts[k])) {
             let (spot, end) = small.at(&part.at).ok_or_else(|| Rejected(format!("part {k} is at a place that does not exist")))?;
             let asked = match (k == last, end) {
                 (true, _) => question.clone(),
@@ -136,7 +140,7 @@ fn check(text: &str, given: Option<(&str, &Value)>) -> Checked<usize> {
         }
         claims += old(&proof)?;
     }
-    ensure(answers[parts[last].proof] == read::<Value>(lines.answer)?, || "the proof of the whole has another answer".into())?;
+    ensure(answers[parts[last].proof] == held(lines.answer)?, || "the proof of the whole has another answer".into())?;
     Ok(claims)
 }
 
@@ -177,17 +181,21 @@ struct Shape {
     deep: usize,
     values: usize,
     objects: usize,
+    longest: usize,
 }
 
 impl Shape {
     fn of(text: &str) -> Self {
-        let (mut now, mut quoted, mut skip) = (0usize, false, false);
-        let mut out = Self { deep: 0, values: 1, objects: 0 };
-        for b in text.bytes() {
+        let (mut now, mut quoted, mut skip, mut start) = (0usize, false, false, 0);
+        let mut out = Self { deep: 0, values: 1, objects: 0, longest: 0 };
+        for (k, b) in text.bytes().enumerate() {
             match b {
                 _ if skip => skip = false,
                 b'\\' if quoted => skip = true,
-                b'"' => quoted = !quoted,
+                b'"' => {
+                    out.longest = out.longest.max(if quoted { k - start } else { 0 });
+                    (quoted, start) = (!quoted, k);
+                }
                 _ if quoted => {}
                 b'[' | b'{' => {
                     now += 1;
@@ -211,14 +219,16 @@ impl Shape {
 }
 
 fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Checked<T> {
-    if Shape::of(text).deep > DEEPEST {
-        return too_much(format!("lists that are more than {DEEPEST} deep are not read"));
+    let shape = Shape::of(text);
+    if shape.deep > DEEPEST || shape.longest > LONGEST {
+        return too_much(format!("lists that are {} deep, or {} signs in one text, are not read; the limits are {DEEPEST} and {LONGEST}", shape.deep, shape.longest));
     }
     serde_json::from_str(text).map_err(|why| Rejected(format!("a line does not have the right form: {why}")))
 }
 
-/// Read a proof as a whole. It has to be written in the one way in which `serde_json` writes it, so that no field is
-/// there twice with two values, of which this would only see one.
+/// Read a proof, a question or an answer as a whole. It has to be written in the one way in which `serde_json` writes it, so that no
+/// field is there twice with two values, of which this would only see one. All else in a record is read into types that
+/// allow no field twice.
 fn held(text: &str) -> Checked<Value> {
     struct Same<'a>(&'a [u8]);
     impl std::io::Write for Same<'_> {
@@ -230,6 +240,7 @@ fn held(text: &str) -> Checked<Value> {
             Ok(())
         }
     }
+    sized(text)?;
     let needs = Shape::of(text).held(text);
     if needs > MOST_HELD {
         return too_much(format!("a proof that takes about {} MiB to check; the limit is {}", needs >> 20, MOST_HELD >> 20));
@@ -237,7 +248,7 @@ fn held(text: &str) -> Checked<Value> {
     let value: Value = read(text)?;
     let mut rest = Same(text.as_bytes());
     let same = serde_json::to_writer(&mut rest, &value).is_ok() && rest.0.is_empty();
-    ensure(same, || "a proof has a field twice, or is written in another way".into())?;
+    ensure(same, || "a proof, the question or the answer has a field twice, or is written in another way".into())?;
     Ok(value)
 }
 
@@ -256,7 +267,6 @@ fn chance(text: &Text) -> Checked<Rational> {
     match &*text.0 {
         "0" => Ok(rat_zero()),
         "1" => Ok(rat_one()),
-        long if long.len() > LONGEST => too_much(format!("a fraction with {} signs is not read", long.len())),
         other => match other.parse::<Rational>() {
             Ok(p) if p > rat_zero() && p.to_string() == other => Ok(p),
             _ => no(format!("`{}` is no chance in its shortest form", other.chars().take(40).collect::<String>())),
@@ -405,13 +415,13 @@ impl Map {
 // ------------------------------------------------------------------ the parts
 
 /// The parts make a tree: every one but the last is used once, by one that comes later and is around it, and
-/// those that one uses are next to each other, from left to right.
-fn order(parts: &[Part], proofs: usize) -> Checked<()> {
+/// those that one uses are next to each other, from left to right. Gives the parts that have each proof.
+fn order(parts: &[Part], proofs: usize) -> Checked<Vec<Vec<usize>>> {
     ensure(parts.last().is_some_and(|p| p.at.is_empty()), || "the last part has to be the whole".into())?;
-    let (mut used, mut needed) = (vec![0; parts.len()], vec![false; proofs]);
+    let (mut used, mut having) = (vec![0; parts.len()], vec![vec![]; proofs]);
     for (k, part) in parts.iter().enumerate() {
         ensure(part.proof < proofs, || format!("part {k} has a proof that is not there"))?;
-        needed[part.proof] = true;
+        having[part.proof].push(k);
         for &u in &part.uses {
             ensure(u < k, || format!("part {k} uses part {u}, which does not come before it"))?;
             used[u] += 1;
@@ -422,7 +432,8 @@ fn order(parts: &[Part], proofs: usize) -> Checked<()> {
     }
     let last = parts.len() - 1;
     ensure(used[last] == 0 && used[..last].iter().all(|&n| n == 1), || "a part is not used exactly once".into())?;
-    ensure(needed.iter().all(|&n| n), || "there is a proof that no part has".into())
+    ensure(having.iter().all(|parts| !parts.is_empty()), || "there is a proof that no part has".into())?;
+    Ok(having)
 }
 
 /// The answers of the parts inside of one part, by the way that leads to them from there.

@@ -11,6 +11,7 @@
 //! | `tree` | `mod8`: numbers are added modulo 8, and every wire has its own order of labels. `even`: the same with one order for all, so equal gates share a table | leaves | `parity`, `mod4`, `mod8` |
 //! | | `planted`: tables without chance that keep hidden pairs of blocks and are no sums. `noisy`: the same with chances | leaves | `block`, `root` |
 //! | | `random`: any table without chance | leaves | `parity`, `mod4`, `mod8` of the place of the label |
+//! | | `comb`: like `mod8`, but every gate adds one leaf to all the leaves before it, so the tree is as deep as it is long | leaves | `parity`, `mod4`, `mod8` |
 //! | `sum` | `coins`, `shared` where the first draw is used once more | draws | `parity`, `seven` for at least 7, `count` |
 //! | `chain` | 16 equal steps that keep 4 hidden blocks. `blocks`: rows of one block have other zeros. `support`: there are no zeros. `nearly`: `blocks` with 1/1000003 moved in one row | states | `block` for one of the blocks, `state` |
 //! | `wide` | `coins`: next to each other and nothing else | draws | `first`, `all`, which is too much to write down |
@@ -20,8 +21,6 @@
 //! **Seeds.** 0 is for what has no chance in it. Seeds from [`FREE`] on are for tests, pilots and
 //! timings. The seeds under `confirm` in `manifest.json` are refused by [`Case::random`] until that says
 //! `"frozen": true`, and that is the only place where a seed becomes random numbers.
-//!
-//! Owner: D.
 
 use crate::expr::{wire, Expr, Flat, Op, What, Wire};
 use crate::plan::{digits, refuse, Answer, Code, Counts, Meter, Named, Outcome, Question, Size, Q};
@@ -41,7 +40,7 @@ use std::sync::Arc;
 pub const FREE: u64 = 900;
 
 /// The place in this list is part of what makes the random numbers, so add new ones at the end.
-pub const SHAPES: [(&str, &str, &[&str]); 13] = [
+pub const SHAPES: [(&str, &str, &[&str]); 14] = [
     ("four", "plain", &["in_ab", "in_a", "which"]),
     ("four", "moved", &["in_ab", "in_a", "which"]),
     ("tree", "mod8", &["parity", "mod4", "mod8"]),
@@ -55,6 +54,7 @@ pub const SHAPES: [(&str, &str, &[&str]); 13] = [
     ("tree", "even", &["parity", "mod4", "mod8"]),
     ("tree", "noisy", &["block", "root"]),
     ("wide", "coins", &["first", "all"]),
+    ("tree", "comb", &["parity", "mod4", "mod8"]),
 ];
 
 /// The largest size of each family. Anything above is refused before a number is drawn.
@@ -148,7 +148,7 @@ impl Case {
         let n = self.size;
         let expr = match (self.family, self.shape) {
             ("four", shape) if n == 4 && self.seed == 0 => four(shape == "moved")?,
-            ("tree", "mod8" | "even") => return adding(n, self.shape == "even", &mut self.random(0)?).map(|(e, hidden)| (Program::Expr(e), hidden)),
+            ("tree", "mod8" | "even" | "comb") => return adding(n, self.shape, &mut self.random(0)?).map(|(e, hidden)| (Program::Expr(e), hidden)),
             ("tree", shape) => blocks(n, shape, &mut self.random(0)?)?,
             ("chain", shape) if n >= 8 => chain(n, shape, &mut self.random(0)?)?,
             ("sum", shape) => return Ok((Program::Sum(coins(n, shape == "shared", &mut self.random(0)?)?), vec![])),
@@ -220,9 +220,10 @@ pub fn four(moved: bool) -> Outcome<Expr> {
 /// tables can share one. `leaf` gets the place of a leaf and its wire. `gate` gets the two wires it reads
 /// and the one it makes, and is called for every branch from left to right, inner ones first.
 ///
-/// The left branch has the larger half if the number of leaves is odd.
-pub fn tree(leaves: usize, labels: &[&str], leaf: &mut impl FnMut(usize, &Wire) -> Outcome<Expr>, gate: &mut impl FnMut(&[Wire], &Wire) -> Outcome<Expr>) -> Outcome<Expr> {
+/// The left branch has the larger half if the number of leaves is odd. For a `comb` it has all leaves but one.
+pub fn tree(leaves: usize, comb: bool, labels: &[&str], leaf: &mut impl FnMut(usize, &Wire) -> Outcome<Expr>, gate: &mut impl FnMut(&[Wire], &Wire) -> Outcome<Expr>) -> Outcome<Expr> {
     struct Make<'a, L, G> {
+        comb: bool,
         labels: &'a [&'a str],
         leaf: &'a mut L,
         gate: &'a mut G,
@@ -233,7 +234,7 @@ pub fn tree(leaves: usize, labels: &[&str], leaf: &mut impl FnMut(usize, &Wire) 
             if to - from == 1 {
                 return (self.leaf)(from, &end);
             }
-            let middle = from + (to - from).div_ceil(2);
+            let middle = if self.comb { to - 1 } else { from + (to - from).div_ceil(2) };
             let parts = vec![self.under(from, middle, "a")?, self.under(middle, to, "b")?];
             let two = [wire("a", self.labels)?, wire("b", self.labels)?];
             Expr::then(vec![Expr::beside(parts)?, (self.gate)(&two, &end)?])
@@ -242,7 +243,7 @@ pub fn tree(leaves: usize, labels: &[&str], leaf: &mut impl FnMut(usize, &Wire) 
     if leaves == 0 {
         return refuse(Code::Malformed, "a tree needs a leaf");
     }
-    Make { labels, leaf, gate }.under(0, leaves, "root")
+    Make { comb, labels, leaf, gate }.under(0, leaves, "root")
 }
 
 type Random = ChaCha8Rng;
@@ -296,7 +297,7 @@ type Senses<'a> = [&'a [usize]; 3];
 
 /// A [`tree`] of wires with eight labels, where each wire has something that its labels stand for. `sense` makes that up for
 /// every wire, and `gate` makes a table from it. Also gives what the labels of the leaves and of the root stand for.
-fn grown(leaves: usize, g: &mut Random, sense: impl Fn(&mut Random) -> Vec<usize>, mut gate: impl FnMut(Senses, &[Wire], &Wire, &mut Random) -> Outcome<Expr>) -> Outcome<(Expr, Vec<Vec<usize>>, Vec<usize>)> {
+fn grown(leaves: usize, comb: bool, g: &mut Random, sense: impl Fn(&mut Random) -> Vec<usize>, mut gate: impl FnMut(Senses, &[Wire], &Wire, &mut Random) -> Outcome<Expr>) -> Outcome<(Expr, Vec<Vec<usize>>, Vec<usize>)> {
     let names: Vec<String> = (0..8).map(|k| format!("v{k}")).collect();
     // The wires that are made and not read yet. Branches are made from left to right and inner ones first,
     // so the last two are those of the next gate.
@@ -316,7 +317,7 @@ fn grown(leaves: usize, g: &mut Random, sense: impl Fn(&mut Random) -> Vec<usize
         open.push(out);
         table
     };
-    let expr = tree(leaves, &names.iter().map(String::as_str).collect::<Vec<_>>(), &mut leaf, &mut gate)?;
+    let expr = tree(leaves, comb, &names.iter().map(String::as_str).collect::<Vec<_>>(), &mut leaf, &mut gate)?;
     let root = open.borrow_mut().1.pop().expect("the root was made");
     Ok((expr, all, root))
 }
@@ -328,9 +329,10 @@ fn residues(all: Expr, number: &[usize]) -> Outcome<Expr> {
     Expr::then(vec![all, last])
 }
 
-/// Numbers from 0 to 7, added up modulo 8. If not `even`, every wire has its own order of labels, so a label
+/// Numbers from 0 to 7, added up modulo 8. If the shape is not `even`, every wire has its own order of labels, so a label
 /// says nothing, and no two gates need to have the same table.
-fn adding(leaves: usize, even: bool, g: &mut Random) -> Outcome<(Expr, Vec<Vec<usize>>)> {
+fn adding(leaves: usize, shape: &str, g: &mut Random) -> Outcome<(Expr, Vec<Vec<usize>>)> {
+    let even = shape == "even";
     let order = |g: &mut Random| {
         let mut order: Vec<usize> = (0..8).collect();
         if !even {
@@ -350,7 +352,7 @@ fn adding(leaves: usize, even: bool, g: &mut Random) -> Outcome<(Expr, Vec<Vec<u
         }
         Ok(table)
     };
-    let (all, hidden, root) = grown(leaves, g, order, gate)?;
+    let (all, hidden, root) = grown(leaves, shape == "comb", g, order, gate)?;
     Ok((residues(all, &root)?, hidden))
 }
 
@@ -363,7 +365,7 @@ fn blocks(leaves: usize, shape: &str, g: &mut Random) -> Outcome<Expr> {
             let to: Vec<usize> = (0..64).map(|_| g.random_range(0..8)).collect();
             function(two, std::slice::from_ref(end), |x| to[x])
         };
-        let (all, _, root) = grown(leaves, g, |_| (0..8).collect(), gate)?;
+        let (all, _, root) = grown(leaves, false, g, |_| (0..8).collect(), gate)?;
         return residues(all, &root);
     }
     let gate = |[a, b, out]: Senses, two: &[Wire], end: &Wire, g: &mut Random| {
@@ -387,7 +389,7 @@ fn blocks(leaves: usize, shape: &str, g: &mut Random) -> Outcome<Expr> {
         };
         Expr::table(two, std::slice::from_ref(end), &(0..64).map(row).collect::<Vec<_>>())
     };
-    let (all, _, root) = grown(leaves, g, |g| hide(8, 2, g), gate)?;
+    let (all, _, root) = grown(leaves, false, g, |g| hide(8, 2, g), gate)?;
     let says = [wire("block", &["no", "yes"])?, numbered("root", "v", 8)?];
     let last = function(all.to(), &says, |x| 8 * root[x] + x)?;
     Expr::then(vec![all, last])
@@ -485,6 +487,25 @@ impl Number for Rational {
     }
     fn is_one(&self) -> bool {
         self.numer() == self.denom()
+    }
+    fn times(&self, other: &Self) -> Self {
+        self * other
+    }
+    fn plus(&mut self, other: &Self) {
+        *self += other;
+    }
+}
+
+/// Only for numbers that are known to fit. See [`Held::law`] and [`Both::send`].
+impl Number for u128 {
+    fn zero() -> Self {
+        0
+    }
+    fn is_zero(&self) -> bool {
+        *self == 0
+    }
+    fn is_one(&self) -> bool {
+        *self == 1
     }
     fn times(&self, other: &Self) -> Self {
         self * other
@@ -619,6 +640,15 @@ impl Path {
     }
 }
 
+impl Path {
+    /// What `make` gives for each table. A table that is there many times, by its place in memory, is looked at once, as the
+    /// compiler does it too.
+    fn once<T>(&self, make: impl Fn(&Table) -> T) -> Vec<Arc<T>> {
+        let mut made: BTreeMap<(*const Arrow, usize), Arc<T>> = BTreeMap::new();
+        self.tables.iter().map(|t| made.entry((Arc::as_ptr(&t.arrow), t.output)).or_insert_with(|| Arc::new(make(t))).clone()).collect()
+    }
+}
+
 fn labels(wire: &Wire) -> Vec<String> {
     (0..wire.size()).map(|k| wire.label(k)).collect()
 }
@@ -641,8 +671,17 @@ fn push<T: Number>(rows: &Rows<T>, inputs: &[&[T]], wide: usize, meter: &mut Cou
     meter.hold(wide);
     let mut out = vec![T::zero(); wide];
     let sizes: Vec<usize> = inputs.iter().map(|l| l.len()).collect();
+    let mut at = vec![0; sizes.len()];
     for (x, row) in rows.iter().enumerate() {
-        let at = digits(x, &sizes);
+        if x > 0 {
+            // the next point, the last input first
+            for (v, n) in at.iter_mut().zip(&sizes).rev() {
+                *v = (*v + 1) % n;
+                if *v > 0 {
+                    break;
+                }
+            }
+        }
         if inputs.iter().zip(&at).any(|(law, &v)| law[v].is_zero()) {
             continue;
         }
@@ -656,15 +695,98 @@ fn push<T: Number>(rows: &Rows<T>, inputs: &[&[T]], wide: usize, meter: &mut Cou
     out
 }
 
+/// The chances of one wire as whole numbers and what they are to be divided by, in 128 bits for as long as that is enough.
+pub enum Held {
+    Short(Vec<u128>, u128),
+    Long(Vec<BigInt>, BigInt),
+}
+
+impl Held {
+    /// A law, added up in the blocks of its draw if there is a map. No total is over the bottom, as a law adds up to 1.
+    fn law(law: &[Rational], map: Option<&Partition>) -> Self {
+        let wide = map.map_or(law.len(), Partition::blocks);
+        let place = |v: usize| map.map_or(v, |m| m.ids()[v]);
+        let short = || -> Option<Self> {
+            let parts = law.iter().map(|p| Some((u64::try_from(p.numer()).ok()?, u64::try_from(p.denom()).ok()?))).collect::<Option<Vec<_>>>()?;
+            let under = parts.iter().try_fold(1u64, |c, &(_, d)| if c % d == 0 { Some(c) } else { c.checked_mul(d / c.gcd(&d)) })?;
+            let mut out = vec![0; wide];
+            parts.iter().enumerate().for_each(|(v, (p, d))| out[place(v)] += u128::from(p * (under / d)));
+            Some(Self::Short(out, under.into()))
+        };
+        short().unwrap_or_else(|| {
+            let (tops, under) = whole(law.iter());
+            let mut out = vec![BigInt::zero(); wide];
+            tops.iter().enumerate().for_each(|(v, p)| out[place(v)] += p);
+            Self::Long(out, under)
+        })
+    }
+
+    fn long(self) -> (Vec<BigInt>, BigInt) {
+        match self {
+            Self::Short(tops, under) => (tops.into_iter().map(BigInt::from).collect(), under.into()),
+            Self::Long(tops, under) => (tops, under),
+        }
+    }
+}
+
+/// One table in 128 bits, if it fits, and as it is in `whole`.
+pub struct Both {
+    short: Option<(Rows<u128>, u128)>,
+    long: (Rows<BigInt>, BigInt),
+}
+
+impl Both {
+    fn new(table: &Table) -> Self {
+        let long = table.whole();
+        let row = |row: &Vec<(usize, BigInt)>| row.iter().map(|(y, p)| Some((*y, u128::try_from(p).ok()?))).collect::<Option<Vec<_>>>();
+        let short = long.0.iter().map(row).collect::<Option<_>>().zip(u128::try_from(&long.1).ok());
+        Self { short, long }
+    }
+
+    /// Send the laws of one or two wires through the table. All totals together are the product of the bottoms, so nothing is too long if that
+    /// product is not.
+    fn send(&self, inputs: Vec<Held>, wide: usize) -> Held {
+        let short = self.short.as_ref().and_then(|(rows, under)| {
+            let all = inputs.iter().map(|i| if let Held::Short(tops, under) = i { Some((&tops[..], *under)) } else { None }).collect::<Option<Vec<_>>>()?;
+            let under = all.iter().try_fold(*under, |a, i| a.checked_mul(i.1))?;
+            Some(Held::Short(pairs(rows, all[0].0, all.get(1).map_or(&[1], |i| i.0), wide), under))
+        });
+        short.unwrap_or_else(|| {
+            let all: Vec<_> = inputs.into_iter().map(Held::long).collect();
+            let one = [BigInt::from(1)];
+            let under = all.iter().fold(self.long.1.clone(), |a, i| a * &i.1);
+            Held::Long(pairs(&self.long.0, &all[0].0, all.get(1).map_or(&one, |i| &i.0), wide), under)
+        })
+    }
+}
+
+/// [`push`] for two inputs, without a meter and without a copy where there is nothing to multiply.
+fn pairs<T: Number>(rows: &Rows<T>, a: &[T], b: &[T], wide: usize) -> Vec<T> {
+    let mut out = vec![T::zero(); wide];
+    for (row, (x, y)) in rows.iter().zip(a.iter().flat_map(|x| b.iter().map(move |y| (x, y)))) {
+        if x.is_zero() || y.is_zero() || row.is_empty() {
+            continue;
+        }
+        let p = x.times(y);
+        for (o, q) in row {
+            if q.is_one() { out[*o].plus(&p) } else { out[*o].plus(&p.times(q)) }
+        }
+    }
+    out
+}
+
 /// Ways to answer a question that share no code with the compiler or its checks but the model itself. Each is made once
 /// for a model and a question and then gets the laws of all draws, so new laws need no new tables.
 pub enum Direct {
     /// All ways in which the draws and tables can come out, one after the other. Only for tiny models.
     Enumerate(Program, Question),
     /// The ordinary evaluator of a tree: one law for each wire, with full tables, in fractions.
-    Tree(Path, Vec<Rows<Rational>>),
+    Tree(Path, Vec<Arc<Rows<Rational>>>),
     /// The same in whole numbers, with one bottom for each wire. With maps, each law is first added up within the blocks of its draw.
-    Whole(Path, Vec<(Rows<BigInt>, BigInt)>, Option<Vec<Partition>>),
+    Whole(Path, Vec<Arc<(Rows<BigInt>, BigInt)>>, Option<Vec<Partition>>),
+    /// The same with numbers of 128 bits for as long as they fit. It was made after the full run, to see what the gain of the
+    /// maps is worth if a product is cheap, and it counts nothing.
+    Short(Path, Vec<Arc<Both>>, Option<Vec<Partition>>),
     /// `Arrow::then`, table by table.
     Compose(Path, Vec<Arrow>),
     /// For a chain: what the end says about each start, worked out once in whole numbers. Then an answer is one sum.
@@ -738,7 +860,7 @@ impl Direct {
             }
         };
         if way == "residues" {
-            let Some(n) = [("parity", 2), ("mod4", 4), ("mod8", 8)].iter().find(|a| a.0 == case.ask).map(|a| a.1).filter(|_| ["mod8", "even"].contains(&case.shape)) else { return no() };
+            let Some(n) = [("parity", 2), ("mod4", 4), ("mod8", 8)].iter().find(|a| a.0 == case.ask).map(|a| a.1).filter(|_| ["mod8", "even", "comb"].contains(&case.shape)) else { return no() };
             let draws = hidden.iter().cloned().enumerate().collect();
             let name = Named { name: case.ask.into(), labels: (0..n).map(|k| k.to_string()).collect() };
             return Ok(Self::Count(Count { draws, tail: 0, period: n, read: (0..n).collect(), name }));
@@ -746,13 +868,14 @@ impl Direct {
         let path = Path::new(expr, question)?;
         Ok(match way {
             "tree" => {
-                let rows = path.tables.iter().map(Table::rows).collect();
+                let rows = path.once(Table::rows);
                 Self::Tree(path, rows)
             }
             "whole" => {
-                let rows = path.tables.iter().map(Table::whole).collect();
+                let rows = path.once(Table::whole);
                 Self::Whole(path, rows, None)
             }
+            "short" => Self::short(path, None)?,
             "compose" => {
                 let one = |t: &Table| -> Outcome<Arrow> { Ok(if t.sizes.len() == 1 { (*t.arrow).clone() } else { t.arrow.then(&Arrow::wires(t.arrow.target(), &[t.output])?)? }) };
                 let arrows = path.tables.iter().map(one).collect::<Outcome<_>>()?;
@@ -769,26 +892,35 @@ impl Direct {
         })
     }
 
-    /// The evaluator `whole` for a smaller model, with the map of each draw.
-    pub fn on_blocks(small: &Expr, maps: Vec<Partition>, question: &Question) -> Outcome<Self> {
+    fn short(path: Path, maps: Option<Vec<Partition>>) -> Outcome<Self> {
+        if path.tables.iter().any(|t| t.from.is_empty() || t.from.len() > 2) {
+            return refuse(Code::Unsupported, "this way is for tables with one or two inputs");
+        }
+        let tables = path.once(Both::new);
+        Ok(Self::Short(path, tables, maps))
+    }
+
+    /// The evaluator `whole`, or `short`, for a smaller model, with the map of each draw.
+    pub fn on_blocks(small: &Expr, maps: Vec<Partition>, question: &Question, short: bool) -> Outcome<Self> {
         let path = Path::new(small, question)?;
-        let rows = path.tables.iter().map(Table::whole).collect();
+        if short {
+            return Self::short(path, Some(maps));
+        }
+        let rows = path.once(Table::whole);
         Ok(Self::Whole(path, rows, Some(maps)))
     }
 
+    /// The meter holds what is worked out here and not the laws, which are given, as `finite` counts it too.
     pub fn run(&self, laws: &[Vec<Rational>], meter: &mut Counts, work: &mut Work) -> Outcome<Answer> {
         Ok(match self {
             Self::Enumerate(program, question) => enumerate(program, question, laws, work)?,
             Self::Tree(path, tables) => {
-                let mut wires = vec![vec![]; path.wires];
-                for &(k, w) in &path.draws {
-                    meter.hold(laws[k].len());
-                    wires[w] = laws[k].clone();
-                }
+                let (mut wires, mut made) = (vec![vec![]; path.wires], vec![true; path.wires]);
+                path.draws.iter().for_each(|&(k, w)| (wires[w], made[w]) = (laws[k].clone(), false));
                 for (table, rows) in path.tables.iter().zip(tables) {
                     for _ in 0..table.times {
                         let new = push(rows, &table.from.iter().map(|&w| &wires[w][..]).collect::<Vec<_>>(), table.wide(), meter);
-                        table.from.iter().for_each(|&w| meter.release(wires[w].len()));
+                        table.from.iter().filter(|&&w| std::mem::replace(&mut made[w], true)).for_each(|&w| meter.release(wires[w].len()));
                         // the next step starts where this one ended
                         wires[if table.times > 1 { table.from[0] } else { table.to }] = new;
                     }
@@ -800,7 +932,7 @@ impl Direct {
                 answered(&path.name, std::mem::take(&mut wires[path.asked]))
             }
             Self::Whole(path, tables, maps) => {
-                let mut wires = vec![(vec![], BigInt::from(1)); path.wires];
+                let (mut wires, mut made) = (vec![(vec![], BigInt::from(1)); path.wires], vec![true; path.wires]);
                 for &(k, w) in &path.draws {
                     let (law, under) = whole(laws[k].iter());
                     let small = maps.as_ref().map(|maps| {
@@ -808,20 +940,34 @@ impl Direct {
                         law.iter().zip(maps[k].ids()).for_each(|(p, &b)| small[b] += p);
                         small
                     });
-                    let law = small.unwrap_or(law);
-                    meter.hold(law.len());
-                    wires[w] = (law, under);
+                    (wires[w], made[w]) = ((small.unwrap_or(law), under), false);
                 }
-                for (table, (rows, under)) in path.tables.iter().zip(tables) {
+                for (table, (rows, under)) in path.tables.iter().zip(tables.iter().map(|t| &**t)) {
                     let mut inputs: Vec<(Vec<BigInt>, BigInt)> = table.from.iter().map(|&w| std::mem::take(&mut wires[w])).collect();
                     for _ in 0..table.times {
                         let new = push(rows, &inputs.iter().map(|l| &l.0[..]).collect::<Vec<_>>(), table.wide(), meter);
-                        inputs.iter().for_each(|l| meter.release(l.0.len()));
+                        // after the first step the only input is one that was made here
+                        table.from.iter().zip(&inputs).filter(|(&w, _)| std::mem::replace(&mut made[w], true)).for_each(|(_, l)| meter.release(l.0.len()));
                         inputs = vec![(new, inputs.iter().fold(under.clone(), |a, l| a * &l.1))];
                     }
                     wires[table.to] = inputs.pop().expect("there is a step");
                 }
                 fractions(&path.name, &wires[path.asked].0, &wires[path.asked].1)
+            }
+            Self::Short(path, tables, maps) => {
+                let mut wires: Vec<Option<Held>> = (0..path.wires).map(|_| None).collect();
+                for &(k, w) in &path.draws {
+                    wires[w] = Some(Held::law(&laws[k], maps.as_ref().map(|maps| &maps[k])));
+                }
+                for (table, both) in path.tables.iter().zip(tables) {
+                    let mut inputs: Vec<Held> = table.from.iter().map(|&w| wires[w].take().expect("it was made")).collect();
+                    for _ in 0..table.times {
+                        inputs = vec![both.send(inputs, table.wide())];
+                    }
+                    wires[table.to] = inputs.pop();
+                }
+                let (tops, under) = wires[path.asked].take().expect("it was made").long();
+                fractions(&path.name, &tops, &under)
             }
             Self::Compose(path, arrows) => {
                 let mut wires: Vec<Option<Arrow>> = vec![None; path.wires];
@@ -1012,7 +1158,11 @@ mod tests {
     fn ask(id: &str, way: &str) -> Outcome<Answer> {
         let case = Case::read(id)?;
         let given = case.make()?;
-        Direct::new(way, &case, &given.program, &given.question, &case.hidden()?)?.run(&laws(&given.program), &mut Counts::default(), &mut Work::new(Caps::tiny()))
+        let (direct, mut meter) = (Direct::new(way, &case, &given.program, &given.question, &case.hidden()?)?, Counts::default());
+        let answer = direct.run(&laws(&given.program), &mut meter, &mut Work::new(Caps::tiny()))?;
+        // the last table is still there, and nothing was given back that was never held
+        assert!(meter.held <= meter.largest_table && meter.held <= meter.peak_entries, "{id} {way}: {meter:?}");
+        Ok(answer)
     }
 
     /// Every direct way against going through all points, or against `Arrow` where that is too long.
@@ -1030,7 +1180,7 @@ mod tests {
                         right = crate::oracle(expr, &given.question, &mut Work::new(Caps::tiny()));
                     }
                     let Ok(right) = right else { continue };
-                    for way in ["tree", "whole", "compose", "ahead", "count", "capped", "wrapped", "residues"] {
+                    for way in ["tree", "whole", "short", "compose", "ahead", "count", "capped", "wrapped", "residues"] {
                         match ask(&id, way) {
                             Ok(answer) => {
                                 done += 1;

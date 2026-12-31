@@ -24,6 +24,8 @@
 //! |---|---|---|
 //! | `on`, `off`, `auto` | the compiler with maps, without, or as it likes | made and checked |
 //! | `maps, whole` | the maps of the compiler, and the direct evaluator `whole` on the smaller tables. So it differs from `whole` only in the maps | the maps are checked, the sums are not |
+//! | `maps, short` | the same with the evaluator `short` | the same |
+//! | `maps, left` | `maps, whole` for a sum that is added up from the left | the same |
 //! | those of [`Direct`] | see there. `enumerate` is only for tiny models, and `residues` knows more than it was given | none |
 //! | `read` | writes the model as text and reads it back, with all checks of an input | |
 //! | `eager`, `endless`, `silent`, `hungry` | the four that have to be stopped: see [`stopped`] | |
@@ -33,21 +35,22 @@
 //! the compiler one certificate is made and checked, for the laws of the model. The plan and the maps are then the same,
 //! and the other 99 answers and this one have no proof of their own.
 //!
-//! **Times** are those of the stages of [`Work`]. The total of a way is all of them but `generate`, `parse` and `oracle`.
+//! **After the full run.** [`explore`] has other cases and ways, from `explore.json`, which is laid over the manifest. It decides nothing.
 //!
-//! Owner: D.
+//! **Times** are those of the stages of [`Work`]. The total of a way is all of them but `generate`, `parse` and `oracle`.
 
-use crate::cases::{laws, listed, manifest, with_laws, Case, Direct, Given};
-use crate::compile::{candidate, compile, declined, Certificate, Choice, Mode};
-use crate::expr::Expr;
-use crate::finite;
-use crate::plan::{log2_up, refuse, Answer, Code, Counts as Operations, Outcome, Plan, Rules, Size};
+#[path = "learn.rs"]
+mod learn;
+
+use crate::cases::{laws, listed, manifest, Case, Direct, Given};
+use crate::compile::{candidate, compile, declined, Certificate, Choice, Kept, Law, Mode};
+use crate::expr::{Expr, Node, What};
+use crate::plan::{log2_up, refuse, Answer, Code, Counts as Operations, Outcome, Size};
 use crate::record::{Order, Program};
 use crate::runner::{sha256, Status};
 use crate::verify::Verdict;
 use crate::work::{Caps, Counts, Heap, Stage, Work};
 use iprob::Rational;
-use iprob_symmetry::quotient::sum_rows;
 use iprob_symmetry::Partition;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -77,6 +80,8 @@ pub struct Line {
     pub choice: Option<Choice>,
     /// The operations of the first answer. A direct way counts what it does itself, `compose` only the steps.
     pub operations: Option<Operations>,
+    /// The most numbers in one table of the model as given, and of the one that was run. A sum has no tables as given.
+    pub tables: Option<[usize; 2]>,
     /// The most blocks and the most points of any wire of the model as given, or of the count of a sum.
     pub widest: Option<(usize, usize)>,
     /// `log2` of the number of points of all draws together, rounded up.
@@ -92,10 +97,15 @@ pub struct Line {
     /// The `sha256` of the text of the model, from the way `read`.
     pub model_sum: Option<String>,
     pub stages: BTreeMap<Stage, Counts>,
+    /// The time from the start to the last answer, all in one, without the sums of texts. What the stages do not add up to is
+    /// what lies between them, and what it takes to look at the clock and at the memory.
+    pub whole_ns: Option<u64>,
     /// Seen from outside: the most memory in KiB, and the time in nanoseconds of the whole process. Also there if it was stopped.
     pub outside: Option<Outside>,
-    /// How busy the machine was over the last minute.
+    /// How busy the machine was over the last minute, and right after the process the free memory and the swap in use, in KiB.
     pub load: Option<f64>,
+    pub free_kib: Option<u64>,
+    pub swap_kib: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,8 +142,19 @@ fn measured(id: &str, way: &str, watched: bool) -> Outcome<(Line, Option<String>
     let mut work = Work::new(Caps::default());
     let (name, uses) = way.strip_suffix(HUNDRED).map_or((way, 1), |name| (name, CALLS));
     let mut line = Line { id: id.into(), way: way.into(), uses, status: Status::Ok, ..Line::default() };
-    let text = match steps(&case, name, uses, &mut work, &mut line) {
-        Ok(text) => text,
+    let start = Instant::now();
+    let done = steps(&case, name, uses, &mut work, &mut line);
+    line.whole_ns = Some(start.elapsed().as_nanos() as u64);
+    let text = match done {
+        Ok((text, answers)) => {
+            if let Some(last) = answers.last() {
+                let all: String = answers.iter().map(|a| json!(a).to_string()).collect();
+                line.answer_sum = Some(sha256(&all)?);
+                line.answer = Some(last.clone()).filter(|_| all.len() <= LONG);
+            }
+            line.model_sum = line.model_sum.take().map(|text| sha256(&text)).transpose()?;
+            text
+        }
         Err(why) => {
             (line.status, line.why) = (Status::Refused, Some(why.to_string()));
             None
@@ -143,7 +164,10 @@ fn measured(id: &str, way: &str, watched: bool) -> Outcome<(Line, Option<String>
     Ok((line, text))
 }
 
-fn steps(case: &Case, way: &str, uses: u64, work: &mut Work, line: &mut Line) -> Outcome<Option<String>> {
+/// The certificate as text, if there is one, and all answers.
+type Told = (Option<String>, Vec<Answer>);
+
+fn steps(case: &Case, way: &str, uses: u64, work: &mut Work, line: &mut Line) -> Outcome<Told> {
     let given = work.stage(Stage::Generate, |_| case.make())?;
     let first = laws(&given.program);
     let sizes: Vec<usize> = first.iter().map(Vec::len).collect();
@@ -152,16 +176,15 @@ fn steps(case: &Case, way: &str, uses: u64, work: &mut Work, line: &mut Line) ->
         "on" => Mode::On,
         "off" => Mode::Off,
         "auto" => Mode::Auto { uses },
-        "read" => return read(&given, work, line).map(|()| None),
-        "eager" | "endless" | "silent" | "hungry" => return stopped(way, &given, work).map(|()| None),
+        "read" => return read(&given, work, line).map(|()| (None, vec![])),
+        "eager" | "endless" | "silent" | "hungry" => return stopped(way, &given, work).map(|()| (None, vec![])),
         _ => {
             let direct = direct(way, case, &given, work, line)?;
             let stage = if way == "enumerate" { Stage::Oracle } else { Stage::Execute };
             if stage == Stage::Oracle {
                 work.caps = Caps::tiny();
             }
-            answers(case, uses, stage, first, work, line, |laws, operations, work| direct.run(&laws, operations, work))?;
-            return Ok(None);
+            return Ok((None, answers(case, uses, stage, first, work, line, |laws, operations, work| direct.run(&laws, operations, work))?));
         }
     };
     let done = compile(&given.program, &given.question, mode, work)?;
@@ -169,24 +192,18 @@ fn steps(case: &Case, way: &str, uses: u64, work: &mut Work, line: &mut Line) ->
     line.declined = declined(&done).map(|why| why.to_string());
     line.widest = done.candidate.as_ref().and_then(|c| c.as_ref().ok()).map(|c| c.maps.widest());
     line.operations = Some(done.observed.clone());
-    let reduced = done.choice.take_reduced;
-    line.choice = Some(done.choice);
-    // the check gets nothing but texts
-    let (program, question) = (given.program.text(), json!(given.question));
-    let again = (uses > 1).then(|| given.clone());
+    line.tables = tables(&given.program, done.candidate.as_ref().and_then(|c| c.as_ref().ok()).filter(|c| done.choice.take_reduced || c.order.is_some()).map(|c| &c.reduced));
+    line.choice = Some(done.choice.clone());
+    // what is kept for the other laws is part of what is done once
+    let kept = if uses > 1 { Some(work.stage(Stage::Plan, |_| Kept::new(&given.program, &given.question, &done))?) } else { None };
+    // The check gets nothing but texts. The one of the model is an input, as for `read`, so making it is not timed.
+    let (program, question) = work.stage(Stage::Generate, |_| Ok((given.program.text(), json!(given.question))))?;
     drop(given);
-    let (text, verdict) = match done.certificate {
-        Certificate::Plain(text) => {
-            let verdict = work.stage(Stage::Check, |_| plainly(&text, &program, &question))?;
-            (text, verdict)
-        }
-        Certificate::Reduced(record) => {
-            let text = work.stage(Stage::Write, |work| record.text(work))?;
-            drop(record);
-            let verdict = work.stage(Stage::Check, |_| Ok(crate::recheck::about(&text, &program, &question)))?;
-            (text, verdict)
-        }
+    let text = match done.certificate {
+        Certificate::Plain(text) => text,
+        Certificate::Reduced(record) => work.stage(Stage::Write, |work| record.text(work))?,
     };
+    let verdict = work.stage(Stage::Check, |_| Ok(crate::recheck::about(&text, &program, &question)))?;
     line.certificate_bytes = Some(text.len() as u64);
     line.checked = Some(match verdict {
         Verdict::Accepted(_) => "accepted".into(),
@@ -196,37 +213,49 @@ fn steps(case: &Case, way: &str, uses: u64, work: &mut Work, line: &mut Line) ->
             format!("rejected: {why}")
         }
     });
-    let Some(given) = again else {
-        said(line, &done.answer, json!(done.answer).to_string())?;
-        return Ok(Some(text));
-    };
-    // `compile` keeps neither the plan nor the maps for later, so they are made again here, outside of the clock.
-    let limits = work.caps.plan.clone();
-    let kept = work.stage(Stage::Oracle, |work| {
-        let (small, maps) = if reduced { shared(&given, work).map(|(e, m, _)| (e, Some(m)))? } else { (given.program.expr()?.clone(), None) };
-        let plan = finite::compile(&small, &given.question, &Rules::all(), &limits)?.0;
-        Ok((small, maps, plan))
+    let Some(kept) = kept else { return Ok((Some(text), vec![done.answer])) };
+    // the draws in the order in which their laws come
+    let draws: Vec<(usize, usize)> = kept.draws().collect();
+    if draws.iter().map(|d| d.1).ne(sizes) {
+        return refuse(Code::Unsupported, "a draw is not used, or its law cannot change");
+    }
+    let caps = work.caps.clone();
+    let all = answers(case, uses, Stage::Execute, first, work, line, |laws, _, _| {
+        // `Kept` has stages of its own, and here all of them are one
+        let laws: Vec<Law> = draws.iter().map(|d| d.0).zip(laws).collect();
+        Ok(kept.answer(&laws, &mut Work::inside(caps.clone()))?.0)
     })?;
-    let (small, maps, plan): (Expr, Option<Vec<Partition>>, Plan) = kept;
-    answers(case, uses, Stage::Execute, first, work, line, |laws, _, _| {
-        let small = with_laws(&small, &mut blocks(laws, maps.as_deref())?.into_iter())?;
-        finite::ready(&small, &plan, &limits)?.run(&mut ())
-    })?;
-    Ok(Some(text))
+    Ok((Some(text), all))
 }
 
-/// Check a proof of the old planner, if it is about this model and this question. The model in it has to be the same text, letter
-/// by letter, so it does not have to be in memory twice as JSON values.
-fn plainly(text: &str, program: &str, question: &Value) -> Outcome<Verdict> {
-    let model = program.strip_prefix(r#"{"expr":"#).map(|rest| format!(r#""model":{{"finite":{rest}"#));
-    if model.is_none_or(|model| !text.contains(&model)) || !text.ends_with(&format!(r#""question":{question}}}"#)) {
-        return Ok(Verdict::Rejected("the proof is about something else".into()));
-    }
-    Ok(crate::verify::replay(&serde_json::from_str::<Value>(text)?))
+/// The most numbers in one table of a model, also inside of a step that is repeated.
+fn largest(expr: &Expr) -> usize {
+    let one = |n: &Node| match &n.what {
+        What::Table(table) => table.source().size() * table.target().size(),
+        What::Repeat(body, _) => largest(body),
+    };
+    expr.flat().nodes.iter().map(one).max().unwrap_or(0)
+}
+
+/// Whether a way has nothing to do with the compiler and gives an answer.
+fn is_direct(way: &str) -> bool {
+    !["on", "off", "auto", "read"].contains(&way) && !way.starts_with(MAPS)
+}
+
+const MAPS: &str = "maps, ";
+
+/// See [`Line::tables`]. `small` is the smaller model, if that is the one that is run.
+fn tables(program: &Program, small: Option<&Expr>) -> Option<[usize; 2]> {
+    let given = match program {
+        Program::Expr(expr) => largest(expr),
+        Program::Sum(_) => 0,
+    };
+    let run = small.map_or(given, largest);
+    (run > 0).then_some([given, run])
 }
 
 /// The smaller model of the compiler, the map of each of its draws, and the widest wire.
-fn shared(given: &Given, work: &mut Work) -> Outcome<(Expr, Vec<Partition>, (usize, usize))> {
+fn shared(given: &Given, order: Order, work: &mut Work) -> Outcome<(Expr, Vec<Partition>, (usize, usize))> {
     match &given.program {
         Program::Expr(expr) => {
             let found = candidate(expr, &given.question, work)?;
@@ -238,38 +267,37 @@ fn shared(given: &Given, work: &mut Work) -> Outcome<(Expr, Vec<Partition>, (usi
             Ok((found.reduced, maps.collect::<Outcome<_>>()?, found.maps.widest()))
         }
         Program::Sum(sum) => {
-            let (classes, small) = crate::structural::classes(sum, &given.question, Order::Balanced, work)?;
+            let (classes, small) = crate::structural::classes(sum, &given.question, order, work)?;
             let maps = sum.draws.iter().map(|law| Partition::by(law.len(), |v| classes.ids()[v])).collect();
             Ok((small, maps, (classes.blocks(), classes.points())))
         }
     }
 }
 
-/// Add up each law within the blocks of its draw.
-fn blocks(laws: Vec<Vec<Rational>>, maps: Option<&[Partition]>) -> Outcome<Vec<Vec<Rational>>> {
-    let Some(maps) = maps else { return Ok(laws) };
-    let one = |(law, map): (Vec<Rational>, &Partition)| Ok(sum_rows(&law.into_iter().map(|p| vec![p]).collect::<Vec<_>>(), map)?.concat());
-    laws.into_iter().zip(maps).map(one).collect()
-}
-
-/// Everything that a direct way does once. For `maps, whole` that is finding the maps too.
+/// Everything that a direct way does once. For those with maps that is finding the maps too.
 fn direct(way: &str, case: &Case, given: &Given, work: &mut Work, line: &mut Line) -> Outcome<Direct> {
-    if way != "maps, whole" {
+    let Some(with) = way.strip_prefix(MAPS) else {
+        line.tables = tables(&given.program, None);
         // what this one knows is given to it, so finding it is not timed
         let hidden = if way == "residues" { work.stage(Stage::Generate, |_| case.hidden())? } else { vec![] };
         return work.stage(Stage::Plan, |_| Direct::new(way, case, &given.program, &given.question, &hidden));
-    }
-    let (small, maps, widest) = work.stage(Stage::Discover, |work| shared(given, work))?;
+    };
+    let order = match (with, &given.program) {
+        ("whole" | "short", _) => Order::Balanced,
+        ("left", Program::Sum(_)) => Order::Left,
+        _ => return refuse(Code::Unsupported, format!("`{way}` is not a way for `{}`", case.id)),
+    };
+    let (small, maps, widest) = work.stage(Stage::Discover, |work| shared(given, order, work))?;
     line.widest = Some(widest);
-    work.stage(Stage::Plan, |_| Direct::on_blocks(&small, maps, &given.question))
+    line.tables = tables(&given.program, Some(&small));
+    work.stage(Stage::Plan, |_| Direct::on_blocks(&small, maps, &given.question, with == "short"))
 }
 
 /// Answer once with the laws of the model, or many times with new ones.
-fn answers(case: &Case, uses: u64, stage: Stage, first: Vec<Vec<Rational>>, work: &mut Work, line: &mut Line, one: impl Fn(Vec<Vec<Rational>>, &mut Operations, &mut Work) -> Outcome<Answer>) -> Outcome<()> {
+fn answers(case: &Case, uses: u64, stage: Stage, first: Vec<Vec<Rational>>, work: &mut Work, line: &mut Line, one: impl Fn(Vec<Vec<Rational>>, &mut Operations, &mut Work) -> Outcome<Answer>) -> Outcome<Vec<Answer>> {
     let sizes: Vec<usize> = first.iter().map(Vec::len).collect();
-    let mut texts = String::new();
     let mut first = Some(first).filter(|_| uses == 1);
-    let mut last = None;
+    let mut all = vec![];
     for k in 0..uses {
         let laws = match first.take() {
             Some(laws) => laws,
@@ -278,18 +306,12 @@ fn answers(case: &Case, uses: u64, stage: Stage, first: Vec<Vec<Rational>>, work
         let mut operations = Operations::default();
         let answer = work.stage(stage, |work| one(laws, &mut operations, work))?;
         if line.operations.is_none() {
-            line.operations = Some(operations);
+            // a way that counts nothing leaves this empty
+            line.operations = Some(operations).filter(|o| *o != Operations::default());
         }
-        texts.push_str(&json!(answer).to_string());
-        last = Some(answer);
+        all.push(answer);
     }
-    said(line, &last.expect("there is a use"), texts)
-}
-
-fn said(line: &mut Line, answer: &Answer, all: String) -> Outcome<()> {
-    line.answer_sum = Some(sha256(&all)?);
-    line.answer = Some(answer.clone()).filter(|_| all.len() <= LONG);
-    Ok(())
+    Ok(all)
 }
 
 /// Write the model as text and read it back, as somebody does who only gets the text.
@@ -300,7 +322,7 @@ fn read(given: &Given, work: &mut Work, line: &mut Line) -> Outcome<()> {
         line.status = Status::Wrong;
         line.why = Some("the text is that of another model".into());
     }
-    line.model_sum = Some(sha256(&text)?);
+    line.model_sum = Some(text);
     Ok(())
 }
 
@@ -350,15 +372,17 @@ const COUNTED: &str = ", counted";
 const CHECK: &str = "check ";
 
 /// What a run starts for each of its measurements. Prints a [`Line`], and the certificate after it if it counts. `check FILE` checks a
-/// certificate that is there already.
+/// certificate that is there already, and `measure learn pilot` is the pilot of [`learn`].
 pub fn measure(id: &str, way: &str) -> Outcome<()> {
+    if (id, way) == ("learn", "pilot") {
+        println!("{:#}", learn::pilot()?);
+        return Ok(());
+    }
     if let Some(file) = way.strip_prefix(CHECK) {
         let (given, text) = (Case::read(id)?.make()?, std::fs::read_to_string(file)?);
         let (program, question) = (given.program.text(), json!(given.question));
         drop(given);
-        let record = text.starts_with(r#"{"format":"#);
-        let verdict = if record { crate::recheck::about(&text, &program, &question) } else { plainly(&text, &program, &question)? };
-        return match verdict {
+        return match crate::recheck::about(&text, &program, &question) {
             Verdict::Accepted(claims) => Ok(println!("accepted, {claims} claims")),
             Verdict::Rejected(why) => refuse(Code::Malformed, why),
             Verdict::Unsupported(why) => Ok(println!("not checked: {why}")),
@@ -376,12 +400,14 @@ pub fn measure(id: &str, way: &str) -> Outcome<()> {
 // ------------------------------------------------------------------ all processes
 
 /// Every file that the program is made from here, for the sums in `machine.json`.
-pub const SOURCES: [(&str, &str); 16] = [
+pub const SOURCES: [(&str, &str); 25] = [
     ("bench.rs", include_str!("bench.rs")),
     ("compile.rs", include_str!("compile.rs")),
+    ("explore.json", include_str!("explore.json")),
     ("fixtures.rs", include_str!("fixtures.rs")),
     ("hierarchy.rs", include_str!("hierarchy.rs")),
     ("hostile.rs", include_str!("hostile.rs")),
+    ("learn.rs", include_str!("learn.rs")),
     ("local.rs", include_str!("local.rs")),
     ("main.rs", include_str!("main.rs")),
     ("manifest.json", include_str!("manifest.json")),
@@ -389,9 +415,16 @@ pub const SOURCES: [(&str, &str); 16] = [
     ("refine.rs", include_str!("refine.rs")),
     ("structural.rs", include_str!("structural.rs")),
     ("summarize.py", include_str!("summarize.py")),
+    ("tests.rs", include_str!("tests.rs")),
     ("verify.rs", include_str!("verify.rs")),
     ("work.rs", include_str!("work.rs")),
+    ("compile_exactly/expr.rs", include_str!("../compile_exactly/expr.rs")),
     ("compile_exactly/finite.rs", include_str!("../compile_exactly/finite.rs")),
+    ("compile_exactly/fixtures.rs", include_str!("../compile_exactly/fixtures.rs")),
+    ("compile_exactly/neural.rs", include_str!("../compile_exactly/neural.rs")),
+    ("compile_exactly/plan.rs", include_str!("../compile_exactly/plan.rs")),
+    ("compile_exactly/repeat.rs", include_str!("../compile_exactly/repeat.rs")),
+    ("compile_exactly/bench.rs", include_str!("../compile_exactly/bench.rs")),
     ("compile_exactly/verify.rs", include_str!("../compile_exactly/verify.rs")),
 ];
 
@@ -480,9 +513,10 @@ fn machine(pilot: bool) -> Outcome<Value> {
         "release_build": !cfg!(debug_assertions),
         "build_flags": std::env::var("RUSTFLAGS").unwrap_or_default(),
         "revision": tell("git", &["rev-parse", "HEAD"]),
-        "changed_since_the_revision": tell("git", &["status", "--porcelain"]).map(|text| text.lines().count()),
-        "sum_of_the_changes": sum_of(tell("git", &["diff", "HEAD"]))?,
-        "program": sum_of(Some(tell("sha256sum", &[&std::env::current_exe()?.to_string_lossy()]).unwrap_or_default().split_whitespace().next().unwrap_or_default().into()))?,
+        // new files are in no diff, so they are listed. Those of this program are under `sources`
+        "changed_since_the_revision": tell("git", &["status", "--porcelain", "-uall"]).map(|text| text.lines().map(String::from).collect::<Vec<_>>()),
+        "sum_of_the_diff": sum_of(tell("git", &["diff", "HEAD"]))?,
+        "program": tell("sha256sum", &[&std::env::current_exe()?.to_string_lossy()]).and_then(|text| Some(text.split_whitespace().next()?.to_string())),
         "sources": sums,
         "one_process": format!("{call} measure CASE WAY, or \"WAY{COUNTED}\" for round 0"),
         "one_case": format!("{call} one CASE MODE"),
@@ -499,7 +533,7 @@ struct Planned {
 }
 
 /// All cases of `pilot` or `confirm`, small ones first in each shape. The ways are those of the shape, or else of the family. Those with
-/// ` x100` are only for the sizes in `hundred`, and `enumerate` for those in `tiny`.
+/// ` x100` are only for the sizes in `hundred`, `enumerate` for those in `tiny`, and a way in `largest`, also as `way for question` or `way for shape`, for no size above that.
 fn planned(fixed: &Value, part: &str) -> Outcome<Vec<Planned>> {
     let mut out = vec![];
     for id in listed(&fixed[part])? {
@@ -509,7 +543,8 @@ fn planned(fixed: &Value, part: &str) -> Outcome<Vec<Planned>> {
         let has = |field: &str| some[field].as_array().is_some_and(|all| all.contains(&json!(case.size)));
         let ways = fixed["ways"].get(&shape).unwrap_or(&fixed["ways"][case.family]);
         let ways: Vec<String> = serde_json::from_value(ways.clone())?;
-        let ways = ways.into_iter().filter(|w| (!w.ends_with(HUNDRED) || has("hundred")) && (w != "enumerate" || has("tiny"))).collect();
+        let most = |way: &String| [way.clone(), format!("{way} for {}", case.ask), format!("{way} for {shape}")].iter().all(|key| fixed["largest"][key].as_u64().is_none_or(|most| case.size as u64 <= most));
+        let ways = ways.into_iter().filter(|w| (!w.ends_with(HUNDRED) || has("hundred")) && (w != "enumerate" || has("tiny")) && most(w)).collect();
         let rounds = if has("timed") { fixed["samples"].as_u64().unwrap_or(7) } else { 0 };
         out.push(Planned { case, ways, rounds });
     }
@@ -523,6 +558,18 @@ pub fn run(directory: &Path, pilot: bool) -> Outcome<()> {
         return refuse(Code::Unsupported, "the manifest is not frozen, so there is no full run");
     }
     gather(directory, pilot, &fixed, &process)
+}
+
+/// The manifest with the cases and ways of `explore.json` in the place of those of the pilot. The manifest itself stays as it was fixed.
+fn explored() -> Outcome<Value> {
+    let (mut all, own) = (manifest()?, serde_json::from_str::<serde_json::Map<_, _>>(include_str!("explore.json"))?);
+    all.as_object_mut().expect("it is one").extend(own);
+    Ok(all)
+}
+
+/// What was asked after the full run, into a new directory. No verdict comes from this.
+pub fn explore(directory: &Path) -> Outcome<()> {
+    gather(directory, true, &explored()?, &process)
 }
 
 type Ask<'a> = dyn Fn(&Path, &str, &str, Most) -> Outcome<(Result<String, (Status, String)>, Outside)> + 'a;
@@ -611,7 +658,8 @@ fn asked(directory: &Path, id: &str, way: &str, round: u64, most: Most, ask: &As
         }
         Err((status, why)) => (Line { id: id.into(), way: way.into(), uses, status, why: Some(why), ..Line::default() }, None),
     };
-    (line.round, line.outside, line.load) = (round, Some(outside), load());
+    (line.round, line.outside, line.load, line.free_kib) = (round, Some(outside), load(), kib("/proc/meminfo", "MemAvailable"));
+    line.swap_kib = kib("/proc/meminfo", "SwapTotal").zip(kib("/proc/meminfo", "SwapFree")).map(|(all, free)| all - free);
     Ok((line, text))
 }
 
@@ -668,7 +716,7 @@ fn rounds(directory: &Path, p: &Planned, most: Most, late: &mut Late, ask: &Ask)
 /// Compare all answers with those of a way that has nothing to do with the compiler, as many uses with as many.
 fn compare(lines: &mut [Line]) {
     for uses in [1, CALLS] {
-        let direct = |l: &&Line| l.uses == uses && l.answer_sum.is_some() && !["on", "off", "auto", "maps, whole"].contains(&l.way.trim_end_matches(HUNDRED));
+        let direct = |l: &&Line| l.uses == uses && l.answer_sum.is_some() && is_direct(l.way.trim_end_matches(HUNDRED));
         let Some((name, right)) = lines.iter().find(direct).map(|l| (l.way.clone(), l.answer_sum.clone())) else { continue };
         for l in lines.iter_mut().filter(|l| l.uses == uses && l.answer_sum.is_some() && (l.way != name || l.round > 0)) {
             l.compared_with = Some(name.clone());
@@ -696,10 +744,13 @@ fn sums(directory: &Path) -> Outcome<String> {
 
 /// Check a finished run: that no file has changed, that nothing is missing or there twice, that all answers to a question are the
 /// same and those of a direct way that is done again now, and every certificate once more, in a process of its own. Times are not checked.
+/// The run may be of another version of this program. Then this says which files differ, as the check is done by those of now.
 pub fn verify(directory: &Path) -> Outcome<()> {
     let scratch = std::env::temp_dir().join(format!("compile_representations_{}", std::process::id()));
     std::fs::create_dir_all(&scratch)?;
-    let said = checked_again(directory, &manifest()?, &|id, way, most| process(&scratch, id, way, most));
+    let explored = explored()?;
+    let fixed = if serde_json::from_str::<Value>(&std::fs::read_to_string(directory.join("manifest.json"))?)? == explored { explored } else { manifest()? };
+    let said = checked_again(directory, &fixed, &|id, way, most| process(&scratch, id, way, most));
     std::fs::remove_dir_all(&scratch)?;
     println!("{}", said?);
     Ok(())
@@ -721,9 +772,7 @@ fn checked_again(directory: &Path, fixed: &Value, ask: &Again) -> Outcome<String
     }
     let then: Value = serde_json::from_str(&read("machine.json")?)?;
     let pilot = then["pilot"] == json!(true);
-    if then["sources"] != machine(pilot)?["sources"] {
-        return no("the run was made by another version of this program".into());
-    }
+    let changed: Vec<&str> = SOURCES.iter().map(|s| Ok((s.0, json!(sha256(s.1)?)))).collect::<Outcome<Vec<_>>>()?.iter().filter(|(name, sum)| then["sources"][name] != *sum).map(|s| s.0).collect();
     let mut lines: BTreeMap<(String, String, u64), Line> = BTreeMap::new();
     for text in read("records.jsonl")?.lines() {
         let line = recorded(text)?;
@@ -773,7 +822,7 @@ fn checked_again(directory: &Path, fixed: &Value, ask: &Again) -> Outcome<String
                 }
             }
         }
-        let direct = p.ways.iter().find(|w| !["on", "off", "auto", "maps, whole", "read"].contains(&w.as_str()) && !w.ends_with(HUNDRED));
+        let direct = p.ways.iter().find(|w| is_direct(w) && !w.ends_with(HUNDRED));
         if let (Some(way), Some(then)) = (direct, answers.get(&1).filter(|a| !a.is_empty())) {
             if let Ok(text) = ask(id, way, most)?.0 {
                 let now = recorded(text.trim())?.answer_sum;
@@ -794,7 +843,8 @@ fn checked_again(directory: &Path, fixed: &Value, ask: &Again) -> Outcome<String
         return no(bad.join("\n"));
     }
     let gaps = if without.is_empty() { String::new() } else { format!(" {} certificates are too large for the check: {}.", without.len(), without.join(", ")) };
-    Ok(format!("{} cases are there. {certificates} certificates were accepted again, and {compared} answers worked out again are the same.{gaps}", all.len()))
+    let other = if changed.is_empty() { String::new() } else { format!(" The run was made by another version of this program, with another {}.", changed.join(", ")) };
+    Ok(format!("{} cases are there. {certificates} certificates were accepted again, and {compared} answers worked out again are the same.{gaps}{other}", all.len()))
 }
 
 #[cfg(test)]
@@ -870,7 +920,7 @@ mod tests {
             let given = Case::read(id).unwrap().make().unwrap();
             let mut work = Work::new(Caps { numbers: 1_000_000, ..Caps::default() });
             assert_eq!(stopped(way, &given, &mut work).unwrap_err().code, code, "{way}");
-            assert_eq!(work.stages.values().map(|c| c.largest_table).max().unwrap_or(0), 0);
+            assert_eq!(work.stages.values().filter_map(|c| c.largest_table).max(), None);
         }
     }
 
@@ -888,6 +938,16 @@ mod tests {
     }
 
     /// Once a way was too slow at some size, it is not tried at that size or above for the same shape and question.
+    /// The plan of the full run can be read, and no seed of it can be used before the freeze.
+    #[test]
+    fn what_is_to_be_confirmed_is_kept_back() {
+        let fixed = manifest().unwrap();
+        let (pilot, confirm) = (planned(&fixed, "pilot").unwrap(), planned(&fixed, "confirm").unwrap());
+        assert!(confirm.iter().all(|c| !c.ways.is_empty() && pilot.iter().all(|p| p.case.seed != c.case.seed)));
+        assert!(fixed["frozen"] == json!(true) || confirm.iter().all(|c| c.case.allowed().is_err()));
+        assert!(pilot.iter().all(|p| p.case.allowed().is_ok()));
+    }
+
     #[test]
     fn what_was_too_slow_is_not_tried_again() {
         let fixed = json!({ "samples": 1, "pilot": { "tree/mod8": { "sizes": [4, 8, 16], "seeds": [900, 901], "asks": ["parity"], "timed": [4, 8, 16] } }, "ways": { "tree": ["whole", "tree"] } });

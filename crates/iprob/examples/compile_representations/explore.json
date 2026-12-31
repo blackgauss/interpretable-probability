@@ -1,0 +1,20 @@
+{
+  "explore": true,
+  "about": "Made after the full run and laid over the manifest, which stays as it was fixed. It asks what two separate checks of the run brought up: what is left of the gain of the maps if a product takes 128 bits and not a `BigInt`, what a deep tree does, and what the other order of adding costs. The seeds were used nowhere before. Nothing here decides a gate.",
+  "pilot": {
+    "tree/mod8": { "sizes": [16, 64, 1024], "seeds": [921, 922, 923, 924, 925], "asks": ["parity", "mod4"], "timed": [16, 64, 1024], "hundred": [16, 64, 1024] },
+    "tree/even": { "sizes": [64], "seeds": [921, 922, 923, 924, 925], "asks": ["parity"], "timed": [64], "hundred": [64] },
+    "tree/planted": { "sizes": [16, 64], "seeds": [921, 922, 923, 924, 925], "asks": ["block"], "timed": [16, 64], "hundred": [16, 64] },
+    "tree/noisy": { "sizes": [16, 64], "seeds": [921, 922, 923, 924, 925], "asks": ["block"], "timed": [16, 64], "hundred": [16, 64] },
+    "tree/comb": { "sizes": [16, 30, 31, 64], "seeds": [921, 922, 923, 924, 925], "asks": ["parity"] },
+    "chain/blocks": { "sizes": [16, 32], "seeds": [921, 922, 923, 924, 925], "asks": ["block"], "timed": [16, 32], "hundred": [16, 32] },
+    "sum/coins": { "sizes": [64, 1024], "seeds": [921, 922, 923, 924, 925], "asks": ["parity", "seven", "count"], "timed": [64, 1024] }
+  },
+  "ways": {
+    "tree": ["on", "maps, whole", "maps, short", "whole", "short", "maps, whole x100", "maps, short x100", "whole x100", "short x100"],
+    "tree/comb": ["on", "off", "auto", "maps, whole", "maps, short", "whole", "short"],
+    "chain": ["on", "maps, whole", "maps, short", "whole", "short", "ahead", "maps, whole x100", "maps, short x100", "whole x100", "short x100", "ahead x100"],
+    "sum": ["maps, whole", "maps, left", "count", "wrapped"]
+  },
+  "largest": {}
+}

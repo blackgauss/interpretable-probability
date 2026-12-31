@@ -5,7 +5,8 @@
 //! cargo run --release -p iprob --example compile_representations -- check            # every part against slower ways
 //! cargo run --release -p iprob --example compile_representations -- pilot DIR        # small, into a new directory
 //! cargo run --release -p iprob --example compile_representations -- run DIR          # everything, into a new directory
-//! cargo run --release -p iprob --example compile_representations -- verify DIR       # check a run
+//! cargo run --release -p iprob --example compile_representations -- explore DIR      # what was asked after the full run
+//! cargo run --release -p iprob --example compile_representations -- verify DIR       # check any of these
 //! cargo run --release -p iprob --example compile_representations -- cases PART       # the cases of `pilot` or `confirm`
 //! cargo run --release -p iprob --example compile_representations -- one CASE [MODE]  # one case, measured, as JSON
 //! cargo run --release -p iprob --example compile_representations -- record CASE FILE # write its record to a file
@@ -23,28 +24,22 @@
 //! | `record.rs`, `compile.rs` | the outer record; choosing, proving and using maps again |
 //! | `verify.rs` as `recheck` | the separate check of a record |
 //! | `fixtures.rs` as `cases`, `bench.rs`, `hostile.rs` | cases, measurements, wrong records |
+//! | `learn.rs` | the pilot on a learned order, which nothing else uses |
 //!
 //! The rest are the files of `compile_exactly` as they are. No new mathematical primitive was needed.
 
-// What is not used yet is used by files that are not finished.
-#[allow(dead_code)]
 mod bench;
 #[path = "fixtures.rs"]
 mod cases;
-#[allow(dead_code)]
 mod compile;
-#[allow(dead_code)]
 mod hierarchy;
 mod hostile;
-#[allow(dead_code)]
 mod local;
 #[path = "verify.rs"]
 mod recheck;
-#[allow(dead_code)]
 mod record;
 mod refine;
 mod structural;
-#[allow(dead_code)]
 mod work;
 
 // The files of the compiler, as they are. They call each other `crate::plan` and so on, so they
@@ -75,9 +70,9 @@ mod runner;
 mod verify;
 
 use cases::Case;
-use compile::{candidate, compile, reuse, Certificate, Mode, Reused};
-use hierarchy::{By, Maps};
-use iprob::Space;
+use compile::{asking, candidate, compile, reuse, Certificate, Kept, Mode, Reused};
+use hierarchy::By;
+use iprob::{Rational, Space};
 use iprob_symmetry::Partition;
 use plan::{refuse, Answer, Code, Outcome, Question, Refusal};
 use serde_json::{json, Value};
@@ -88,7 +83,7 @@ use work::{Caps, Heap, Work};
 #[global_allocator]
 static HEAP: Heap = Heap;
 
-const USAGE: &str = "say `demo`, `check`, `pilot DIR`, `run DIR`, `verify DIR`, `cases PART`, `one CASE [on|off|auto]`, `record CASE FILE` or `replay FILE`";
+const USAGE: &str = "say `demo`, `check`, `pilot DIR`, `run DIR`, `explore DIR`, `verify DIR`, `cases PART`, `one CASE [on|off|auto]`, `record CASE FILE`, `replay FILE` or `expression FILE on|off|auto`";
 
 fn main() -> Outcome<()> {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -98,6 +93,7 @@ fn main() -> Outcome<()> {
         ["check"] => check(),
         ["pilot", directory] => bench::run(Path::new(directory), true),
         ["run", directory] => bench::run(Path::new(directory), false),
+        ["explore", directory] => bench::explore(Path::new(directory)),
         ["verify", directory] => bench::verify(Path::new(directory)),
         ["cases", part @ ("pilot" | "confirm")] => {
             cases::listed(&cases::manifest()?[part])?.iter().for_each(|id| println!("{id}"));
@@ -106,7 +102,7 @@ fn main() -> Outcome<()> {
         ["one", id] => one(id, "auto", None),
         ["one", id, mode] => one(id, mode, None),
         ["record", id, file] => one(id, "on", Some(Path::new(file))),
-        ["replay", file] => said(file, replayed(&std::fs::read_to_string(file)?)?),
+        ["replay", file] => said(file, recheck::replay(&std::fs::read_to_string(file)?)),
         // What a run starts for each of its measurements.
         ["measure", id, way] => bench::measure(id, way),
         _ => refuse(Code::Malformed, USAGE),
@@ -141,14 +137,6 @@ fn one(id: &str, word: &str, file: Option<&Path>) -> Outcome<()> {
     }
 }
 
-/// Check a record, or a proof of the old planner, which is what is written if no maps are used.
-fn replayed(text: &str) -> Outcome<Verdict> {
-    if text.starts_with(r#"{"format":"#) {
-        return Ok(recheck::replay(text));
-    }
-    Ok(verify::replay(&serde_json::from_str::<Value>(text)?))
-}
-
 fn said(name: &str, verdict: Verdict) -> Outcome<()> {
     match verdict {
         Verdict::Accepted(claims) => println!("{name}: accepted, {claims} claims checked"),
@@ -178,9 +166,10 @@ fn check() -> Outcome<()> {
     require(bad.is_empty(), &bad.join(", "))
 }
 
-/// The answer of `Arrow`, which makes the table of everything that is side by side. This is the only place
-/// that does, and it needs the limits of [`Caps::tiny`]. It counts every way in which the tables without
-/// inputs can come out.
+/// The answer of `Arrow`, which puts tables together as the expression is written. What is side by side becomes one table, so this
+/// is only for tiny models and needs the limits of [`Caps::tiny`]. It asks for every way in which the tables without
+/// inputs can come out, also for a tree that is written branch by branch, where `Arrow` never has all of them in one
+/// table. The way `enumerate` of `bench.rs` does go through all of them, one by one.
 fn oracle(expr: &expr::Expr, question: &Question, work: &mut Work) -> Outcome<Answer> {
     work.stage(work::Stage::Oracle, |work| {
         let flat = expr.flat();
@@ -211,10 +200,10 @@ fn four_states() -> Outcome<String> {
 }
 
 fn checked(certificate: &Certificate, work: &mut Work) -> Outcome<Verdict> {
-    match certificate {
-        Certificate::Plain(text) => replayed(text),
-        Certificate::Reduced(record) => replayed(&record.text(work)?),
-    }
+    Ok(match certificate {
+        Certificate::Plain(text) => recheck::replay(text),
+        Certificate::Reduced(record) => recheck::replay(&record.text(work)?),
+    })
 }
 
 // ------------------------------------------------------------------ the demo
@@ -228,15 +217,6 @@ fn blocks(wire: &Space, map: &Partition) -> String {
 const START: usize = 0;
 const END: usize = 1;
 const REPEAT: usize = 1;
-
-/// Give the state the blocks `map` everywhere, whatever the question needs.
-fn proposed(maps: &Maps, map: &Partition) -> Maps {
-    let mut maps = maps.clone();
-    (maps.of[START], maps.of[END]) = (map.clone(), map.clone());
-    maps.inside.get_mut(&REPEAT).expect("it is a `repeat`").of = vec![map.clone(); 2];
-    maps.splits = vec![(START, By::Supplied, map.clone())];
-    maps
-}
 
 fn chances(answer: &Answer) -> String {
     let Answer::Table { outputs, rows, .. } = answer else { return "points".into() };
@@ -261,7 +241,7 @@ fn demo() -> Outcome<()> {
                 By::Node(k) => format!("node {k} reads it"),
                 By::Round(_, 0) => "the start of splitting".into(),
                 By::Round(_, k) => format!("round {k} of splitting"),
-                other => format!("{other:?}").to_lowercase(),
+                By::Asked => "it is asked for".into(),
             };
             println!("  {:<14} {who}", blocks(state, map));
         }
@@ -284,12 +264,26 @@ fn demo() -> Outcome<()> {
         println!();
     }
 
-    println!("The blocks ab | cd are no good for `in_a`:");
-    let two = Partition::by(4, |x| x / 2);
+    println!("The blocks ab | cd that were found for `in_ab` are no good for `in_a`:");
     let in_a = read("plain", "in_a")?.question;
-    match reuse(&proposed(&found[1], &two), &model, &in_a, work)? {
+    match reuse(&asking(&found[0], expr, &in_a)?, &model, &in_a, work)? {
         Reused::Differs(w) => println!("  {w}"),
         Reused::Exact(_) => return refuse(Code::Malformed, "wrong blocks were accepted"),
+    }
+    println!("\nThe blocks a | b | c | d that were found for `which` are good for `in_a` too, but finer than they have to be:");
+    match reuse(&asking(&found[2], expr, &in_a)?, &model, &in_a, work)? {
+        Reused::Exact(done) => said(&format!("  {}: the separate check", chances(&done.0.answer)), checked(&Certificate::Reduced(done.0), work)?)?,
+        Reused::Differs(w) => return refuse(Code::Malformed, format!("right blocks were not accepted: {w}")),
+    }
+
+    println!("\nAnother start, 1/4 for each state. The blocks and the plan for `in_ab` stay as they were checked:");
+    let in_ab = read("plain", "in_ab")?.question;
+    let kept = Kept::new(&model, &in_ab, &compile(&model, &in_ab, Mode::On, work)?)?;
+    let other = kept.given(&[(START, vec![Rational::new(1.into(), 4.into()); 4])])?;
+    println!("  {}", chances(&kept.answer(&kept.laws(&other, &in_ab)?, work)?.0));
+    match kept.laws(&read("moved", "in_ab")?.program, &in_ab) {
+        Err(why) => println!("  with another step: {why}"),
+        Ok(_) => return refuse(Code::Malformed, "a plan for another step was used"),
     }
 
     println!("\nA quarter of row b moves from b to d. The old blocks and the question `in_ab` stay:");
@@ -320,9 +314,6 @@ fn indented(text: &str) -> String {
     text.trim_end().lines().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n")
 }
 
-#[cfg(test)]
-mod tests;
-
 /// Accept a bounded finite expression and a question from a downstream fitted model.
 fn external_expression(file: &str, word: &str) -> Outcome<()> {
     let input: Value = serde_json::from_str(&std::fs::read_to_string(file)?)?;
@@ -334,7 +325,10 @@ fn external_expression(file: &str, word: &str) -> Outcome<()> {
         Certificate::Plain(text) => text,
         Certificate::Reduced(record) => record.text(&mut work)?,
     };
-    require(matches!(replayed(&proof)?, Verdict::Accepted(_)), "proof did not replay")?;
+    require(matches!(recheck::replay(&proof), Verdict::Accepted(_)), "proof did not replay")?;
     println!("{}", json!({"answer":done.answer, "proof":proof}));
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

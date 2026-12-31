@@ -1,18 +1,20 @@
 //! What the brief says about the code, held against the code, and the numbers of the four states.
 
 use crate::cases::{four, Case};
-use crate::compile::{candidate, compile, reuse, Certificate, Mode, Reused};
-use crate::expr::{bit, wire, Expr};
-use crate::hierarchy::discover;
+use crate::compile::{asking, candidate, compile, reuse, Certificate, Mode, Reused};
+use crate::expr::{bit, wire, Expr, Op};
+use crate::hierarchy::{discover, Maps};
 use crate::plan::{prove, Answer, Code, Limits, Model, Question, Rules};
 use crate::recheck;
 use crate::record::{Program, Record};
 use crate::verify::{replay, Verdict};
 use crate::work::{Caps, Work};
-use crate::{oracle, proposed, Maps, END, START};
+use crate::{oracle, END, START};
 use iprob::{given, pushforward, rat_int, Arrow, Filtration, Information, Quantity, Rational, Space};
 use iprob_symmetry::quotient::{compose, factor, lump, sum_rows, Factored};
 use iprob_symmetry::Partition;
+use rand::{seq::SliceRandom, SeedableRng};
+use rand_chacha::ChaCha8Rng;
 use serde_json::{json, Value};
 
 fn r(a: i64, b: i64) -> Rational {
@@ -122,8 +124,10 @@ fn the_blocks_of_the_four_states() {
 #[test]
 fn wrong_blocks_are_found_with_a_witness() {
     let expr = four(false).unwrap();
-    let (question, two) = (Question::about(&["in_a"]), Partition::by(4, |x| x / 2));
-    let Reused::Differs(w) = reuse(&proposed(&maps(&expr, "in_a"), &two), &Program::Expr(expr.clone()), &question, &mut work()).unwrap() else { panic!() };
+    let question = Question::about(&["in_a"]);
+    let two = asking(&maps(&expr, "in_ab"), &expr, &question).unwrap();
+    assert_eq!(two.of[START].ids(), [0, 0, 1, 1]);
+    let Reused::Differs(w) = reuse(&two, &Program::Expr(expr.clone()), &question, &mut work()).unwrap() else { panic!() };
     assert_eq!((w.node, w.points[0][0].1.as_str(), w.points[1][0].1.as_str(), &w.chances[0].0, &w.chances[1].0), (2, "a", "b", &r(0, 1), &r(1, 1)));
     // the changed row: a goes to ab with 3/4, and b now with 1/2
     let moved = Program::Expr(four(true).unwrap());
@@ -238,7 +242,7 @@ fn a_tree_is_never_looked_at_as_a_whole() {
         let mut work = work();
         answers.push(compile(&given.program, &given.question, mode, &mut work).unwrap().answer);
         assert_eq!(work.visited(), 0);
-        assert!(work.stages.values().all(|c| c.largest_table <= 512));
+        assert!(work.stages.values().all(|c| c.largest_table <= Some(512)));
     }
     assert_eq!(answers[0], answers[1]);
     let expr = given.program.expr().unwrap();
@@ -314,16 +318,92 @@ fn no_file_calls_what_makes_the_whole_table() {
     assert!(discover(&flat, &[flat.outputs[0]], &mut work()).is_ok());
 }
 
+/// Before the freeze no seed that is kept back makes a model and there is no full run. After it the list of what is open is empty, and
+/// only the cases in the manifest can be made. No test makes one.
 #[test]
 fn seeds_that_are_kept_back_are_refused() {
     let manifest = crate::cases::manifest().unwrap();
-    assert_eq!(manifest["frozen"], json!(false));
+    let frozen = manifest["frozen"] == json!(true);
+    assert_eq!(frozen, manifest["open"] == json!([]));
     for id in crate::cases::listed(&manifest["confirm"]).unwrap() {
-        assert_eq!(Case::read(&id).unwrap().make().unwrap_err().code, Code::Unsupported, "{id}");
+        assert_eq!(Case::read(&id).unwrap().allowed().is_ok(), frozen, "{id}");
     }
     let pilot = crate::cases::listed(&manifest["pilot"]).unwrap();
     assert!(pilot.iter().all(|id| Case::read(id).unwrap().allowed().is_ok()));
-    assert_eq!(crate::bench::run(std::path::Path::new("nowhere"), false).unwrap_err().code, Code::Unsupported);
+    for id in ["tree/mod8/n8/s601/parity", "tree/mod8/n4/s606/parity", "tree/mod8/n4/s1/parity"] {
+        assert_eq!(Case::read(id).unwrap().make().unwrap_err().code, Code::Unsupported, "{id}");
+    }
+    if !frozen {
+        assert_eq!(crate::bench::run(std::path::Path::new("nowhere"), false).unwrap_err().code, Code::Unsupported);
+    }
+}
+
+/// The limits in the manifest are those of the program.
+#[test]
+fn the_limits_are_those_of_the_manifest() {
+    let (limits, caps) = (&crate::cases::manifest().unwrap()["limits"], Caps::default());
+    let have = json!({ "cells": caps.cells, "numbers": caps.numbers, "record_bytes": caps.record, "assignments": caps.assignments });
+    for (name, value) in have.as_object().unwrap() {
+        assert_eq!(limits[name], *value, "{name}");
+    }
+}
+
+/// The same model with other names for all wires and labels and with the labels of each wire in another order. A wire has one new name and
+/// one new order wherever it comes up.
+fn disguised(expr: &Expr, new: &mut dyn FnMut(&Space) -> (Space, Vec<usize>)) -> Expr {
+    let mut wires = |all: &[Space]| all.iter().map(&mut *new).unzip::<_, _, Vec<Space>, Vec<Vec<usize>>>();
+    // `order[k]` is the old place of the new label `k`
+    let place = |x: usize, orders: &[Vec<usize>]| {
+        let sizes: Vec<usize> = orders.iter().map(Vec::len).collect();
+        crate::plan::digits(x, &sizes).iter().zip(orders).fold(0, |all, (&v, order)| all * order.len() + order[v])
+    };
+    match expr.op() {
+        Op::Then(parts) => Expr::then(parts.iter().map(|p| disguised(p, new)).collect()).unwrap(),
+        Op::Beside(parts) => Expr::beside(parts.iter().map(|p| disguised(p, new)).collect()).unwrap(),
+        Op::Repeat(body, times) => Expr::repeat(disguised(body, new), *times).unwrap(),
+        Op::Pick(_) => panic!("no case has one"),
+        Op::Table(table) => {
+            let ((from, high), (to, wide)) = (wires(expr.from()), wires(expr.to()));
+            let row = |x: usize| (0..table.target().size()).map(|y| table.at(place(x, &high))[place(y, &wide)].clone()).collect();
+            Expr::table(&from, &to, &(0..table.source().size()).map(row).collect::<Vec<_>>()).unwrap()
+        }
+    }
+}
+
+/// Names of wires, labels and their order give nothing away: with all of them changed at random the blocks that are found are the
+/// same points, the choice of `auto` is the same, and so is the answer.
+#[test]
+fn names_and_the_order_of_labels_tell_the_compiler_nothing() {
+    let mut g = ChaCha8Rng::seed_from_u64(900);
+    let cases = ["four/plain/n4/s0/in_ab", "four/plain/n4/s0/in_a", "tree/mod8/n8/s900/parity", "tree/mod8/n16/s900/mod4", "tree/mod8/n16/s900/mod8", "tree/even/n16/s900/parity", "tree/planted/n16/s900/block", "tree/noisy/n8/s900/block", "tree/random/n16/s900/parity", "chain/blocks/n16/s900/block", "chain/nearly/n16/s900/block"];
+    for id in cases {
+        let given = Case::read(id).unwrap().make().unwrap();
+        let expr = given.program.expr().unwrap();
+        let mut known = std::collections::BTreeMap::new();
+        let mut new = |old: &Space| {
+            let count = known.len();
+            known.entry(old.name()).or_insert_with(|| {
+                let mut order: Vec<usize> = (0..old.size()).collect();
+                order.shuffle(&mut g);
+                let labels: Vec<String> = (0..old.size()).map(|k| format!("{:x}", (k * 7_919 + count * 104_729 + 12_345) % 1_000_003)).collect();
+                (wire(&format!("x{}", (count * 37 + 11) % 101), &labels.iter().map(String::as_str).collect::<Vec<_>>()).unwrap(), order)
+            }).clone()
+        };
+        let other = disguised(expr, &mut new);
+        let asked = &expr.to()[expr.places(&given.question).unwrap()[0]];
+        let (output, order) = new(asked);
+        let question = Question::about(&[&output.name()]);
+        let [(a, old), (b, there)] = [(expr, &given.question), (&other, &question)].map(|(e, q)| (candidate(e, q, &mut work()).unwrap().maps, e.flat()));
+        for w in 0..old.wires.len() {
+            let order = new(&old.wires[w]).1;
+            assert_eq!(there.wires[w].size(), order.len());
+            assert_eq!(b.of[w], Partition::by(order.len(), |k| a.of[w].ids()[order[k]]), "{id}: wire {w}");
+        }
+        let done = [(expr.clone(), &given.question), (other, &question)].map(|(e, q)| compile(&Program::Expr(e), q, Mode::Auto { uses: 1 }, &mut work()).unwrap());
+        assert_eq!(done[0].choice.take_reduced, done[1].choice.take_reduced, "{id}");
+        let [a, b] = done.map(|d| row(&d.answer));
+        assert_eq!(b, order.iter().map(|&k| a[k].clone()).collect::<Vec<_>>(), "{id}");
+    }
 }
 
 /// The checker reads the wiring itself, so a program that is no expression at all is rejected, although every

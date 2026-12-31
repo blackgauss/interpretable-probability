@@ -293,6 +293,6 @@ pub(crate) mod tests {
         assert_eq!(together(&[&map; 40], &mut work).unwrap_err().code, Code::TooLarge);
         let k = table(&[11], 10, &vec![vec![r(1, 10); 10]; 11]);
         assert_eq!(totals(&k, &[&nothing(10)], &mut work).unwrap_err().code, Code::TooLong);
-        assert_eq!(work.stages.values().map(|c| c.largest_table).max(), Some(11));
+        assert_eq!(work.stages.values().map(|c| c.largest_table).max(), Some(Some(11)));
     }
 }

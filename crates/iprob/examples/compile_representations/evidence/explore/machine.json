@@ -1,0 +1,83 @@
+{
+  "around": {
+    "free_kib": [
+      5047450.0,
+      4865020
+    ],
+    "load": [
+      2.21,
+      2.57
+    ],
+    "swap_kib": [
+      9593116.0,
+      9595428
+    ]
+  },
+  "build_flags": "",
+  "changed_since_the_revision": [
+    "?? crates/iprob/examples/compile_representations/REVIEW.md",
+    "?? crates/iprob/examples/compile_representations/bench.rs",
+    "?? crates/iprob/examples/compile_representations/compile.rs",
+    "?? crates/iprob/examples/compile_representations/explore.json",
+    "?? crates/iprob/examples/compile_representations/fixtures.rs",
+    "?? crates/iprob/examples/compile_representations/hierarchy.rs",
+    "?? crates/iprob/examples/compile_representations/hostile.rs",
+    "?? crates/iprob/examples/compile_representations/learn.rs",
+    "?? crates/iprob/examples/compile_representations/local.rs",
+    "?? crates/iprob/examples/compile_representations/main.rs",
+    "?? crates/iprob/examples/compile_representations/manifest.json",
+    "?? crates/iprob/examples/compile_representations/record.rs",
+    "?? crates/iprob/examples/compile_representations/refine.rs",
+    "?? crates/iprob/examples/compile_representations/structural.rs",
+    "?? crates/iprob/examples/compile_representations/summarize.py",
+    "?? crates/iprob/examples/compile_representations/tests.rs",
+    "?? crates/iprob/examples/compile_representations/verify.rs",
+    "?? crates/iprob/examples/compile_representations/work.rs"
+  ],
+  "check": "cargo run --release -p iprob --example compile_representations -- verify DIR",
+  "cpu": "AMD Ryzen 9 5900HS with Radeon Graphics",
+  "memory": "15753380 kB",
+  "memory_free_at_the_start": "5185300 kB",
+  "one_case": "cargo run --release -p iprob --example compile_representations -- one CASE MODE",
+  "one_process": "cargo run --release -p iprob --example compile_representations -- measure CASE WAY, or \"WAY, counted\" for round 0",
+  "packed_from": {
+    "hashes.txt": "84fb277b41a4d8461bcb729d0cc24efcf5bb8be6a64ddd4ec5966a45190d478e",
+    "records.jsonl": "6a1e440bd7e4d3d80a029cea34cf0c8d2ca9d31b127ba9df4c81f8364482474d"
+  },
+  "pilot": true,
+  "program": "ee71c529c8ac8a2edefe2879c18cb8a9a5a59a8e3c82d26f0976cbf5f2263891",
+  "release_build": true,
+  "revision": "192559dbe61e30db0792fddb51fd3f9844f25a9e",
+  "sources": {
+    "bench.rs": "5fe17fcdbb501d37f0f0f1dd20c81e7093b15150caa855b605e75a36909cf18e",
+    "compile.rs": "0e27de73042cd3a660335ff050ea532acee189fa371638762e27b120461a3a21",
+    "compile_exactly/bench.rs": "7bbde3a7f14862a84ac8ff3736a47647b115831c7003bd5d36897859dbad0058",
+    "compile_exactly/expr.rs": "e19e94a9c15d98df51d6c103458185dc24db356ffd752178fd82dab9735a0624",
+    "compile_exactly/finite.rs": "9a008937870adb2c7b2721347137232b2a07a2c4f30876f335ba561ac73f0748",
+    "compile_exactly/fixtures.rs": "2bb05be8f37311d0516e6026fe38f9effcf1027e39271c0e21aa6b78556aa4d7",
+    "compile_exactly/neural.rs": "e401e31d99c38fda4ea66ffb489495e00cedc4696695785b2fb4c9f9f50cda61",
+    "compile_exactly/plan.rs": "9629a5c3cbed2c14944c853a4ced142496cb77d8ede64b5351e2894afda4870a",
+    "compile_exactly/repeat.rs": "01005048b142baa858439b27700742ffb310fb08e26caf8ac790f2cf21c2c094",
+    "compile_exactly/verify.rs": "993d5b7e8c23db957e03a551e24a4d86308eb7a8445d122f2950d4a405dbc90b",
+    "explore.json": "6e720c30963f2a83994ac241a39be37062aa5bf7fc6107ae8b1357d43c00a428",
+    "fixtures.rs": "e00d86b27dd440323bc17dc1eb076ff1c433bbdca0ff02699025ddd6f6c6b613",
+    "hierarchy.rs": "dad347adf35e4944becb4e3d729598b0f85d9ef69546e3643fde41fa9786dd8a",
+    "hostile.rs": "84ab530eda6e8500ff31dbfe6de211fac5ad372b196bb8f76f8d5de50eb7f167",
+    "learn.rs": "bed6709921e2b971b223c1291ed8adb6281882ff31438f5950deaf39e521707d",
+    "local.rs": "a9daf225c9bd266664b0cf6b4a46cab000a05ad4333971799c1c558762817fba",
+    "main.rs": "dd5c23898235c5fff3dbdf6ef82c10925999f66ebef2f136609f3112d486b9a6",
+    "manifest.json": "476c0cb6b6dd33c00081656cec6166a90a7f69f54020cce4e5eea1e9fd4ac8cd",
+    "record.rs": "56e6c13d290a91757598684e4c08b980412d43b21ca4eba9a67f73d6d1fa043c",
+    "refine.rs": "f8d0e1bb506ab248c27460c1f9e2715c2008c8178577deaf31f6596ea4a2c1ef",
+    "structural.rs": "d99ae1002ac2840c47910c338d5a9b538968cb9079ec995f35e7ea7a3f9d28e8",
+    "summarize.py": "0779a08c79179f2fcedcb12668aef26adcf1c6dceb6c59f14937495a1896fcf8",
+    "tests.rs": "3ffe9309dd396330becde6cb96878ff0580b726f282e085ef1c011767300d6d9",
+    "verify.rs": "75423d239795ec3f0b59d0a3ee208e8dd6b3bf62246f229f5be385a3c031212b",
+    "work.rs": "e7bb98f05bcf2a91fc23a0f0d0d9fffad8ffe64a854c9110e88f78e74797de9d"
+  },
+  "sum_of_the_diff": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "system": "Linux 7.2.15-76070215-generic",
+  "threads_of_the_machine": 16,
+  "threads_used": 1,
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+}

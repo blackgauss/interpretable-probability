@@ -16,7 +16,10 @@
 //! So one more call says if a proposal was the best one, and that call reads only the smaller table.
 //!
 //! **No index.** Every round reads the whole step again. `splitting_with_an_index` in the tests is the other way: it looks
-//! only at what leads into a block that was split. It finds the same blocks, and `how_long_scans_take` compares the times.
+//! only at what leads into a block that was split. It finds the same blocks, and `how_long_scans_take` compares the times. For
+//! four hidden blocks among 64 points, where every row is full, two rounds took 3.3 ms and 2.0 ms with an index. An index is far
+//! better where one point is split off in each of many rounds: 5.4 ms and 0.13 ms for a line of 64 points. In chains of
+//! 32 and 64 states the whole search took 1 to 4 ms, and carrying out the plan as given 40 to 440 ms, so it is left out.
 
 use crate::local::both;
 use crate::plan::Outcome;

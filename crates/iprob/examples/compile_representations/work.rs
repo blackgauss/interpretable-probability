@@ -15,7 +15,7 @@
 //! |---|---|
 //! | `too_large` | a table, the memory or the record would be over a limit |
 //! | `too_long` | too many numbers read, operations or bits, or points of the whole model |
-//! | `unsupported` | it makes sense, and this program cannot do it, or it is not built yet |
+//! | `unsupported` | it makes sense, and this program cannot do it |
 //! | `malformed`, `unknown_output` | the model or the question makes no sense |
 //!
 //! A certificate that is wrong is no refusal but [`crate::verify::Verdict::Rejected`], and a process
@@ -75,18 +75,22 @@ pub enum Stage {
     Oracle,
 }
 
-/// What one stage did. A counter that this machine does not have is `null`, and never 0.
+/// What one stage did. A counter that this machine does not have, or that nobody in this stage has kept, is `null` and never
+/// 0. The old planner, the old checker and the direct ways do not keep `rows`, `numbers` and `largest_table`: what they did is in
+/// the operations next to the stages, and [`Heap`] sees their tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Counts {
     /// The most numbers in one table that was asked for with [`Work::table`].
-    pub largest_table: u64,
+    pub largest_table: Option<u64>,
     /// Rows of small tables that were gone through, and the numbers in them.
-    pub rows: u64,
-    pub numbers: u64,
+    pub rows: Option<u64>,
+    pub numbers: Option<u64>,
+    /// Points of a whole model, by [`Work::joint`]. Nothing outside the oracles asks for any, and then this is 0. It sees only code that
+    /// asks: the attempt `endless` goes through 62,500,000 points and has 0 here. What stops such code are the other limits.
     pub assignments: u64,
     /// The longest top or bottom of a fraction that was seen.
-    pub bits: u64,
+    pub bits: Option<u64>,
     pub record_bytes: u64,
     pub wall_ns: u64,
     pub cpu_ns: Option<u64>,
@@ -102,13 +106,20 @@ pub struct Counts {
 #[derive(Debug)]
 pub struct Work {
     pub caps: Caps,
+    /// Look at the clock and at the memory. That takes about as long as a short answer.
+    watch: bool,
     now: Stage,
     pub stages: BTreeMap<Stage, Counts>,
 }
 
 impl Work {
     pub fn new(caps: Caps) -> Self {
-        Self { caps, now: Stage::Generate, stages: BTreeMap::new() }
+        Self { caps, watch: true, now: Stage::Generate, stages: BTreeMap::new() }
+    }
+
+    /// With the limits and without clock, for work inside of a stage that somebody else times.
+    pub fn inside(caps: Caps) -> Self {
+        Self { watch: false, ..Self::new(caps) }
     }
 
     fn at(&mut self) -> &mut Counts {
@@ -119,6 +130,9 @@ impl Work {
     /// each other. The same stage twice adds up.
     pub fn stage<T>(&mut self, stage: Stage, work: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
         self.now = stage;
+        if !self.watch {
+            return work(self);
+        }
         Heap::restart();
         let (cpu, wall) = (cpu_ns(), Instant::now());
         let done = work(self);
@@ -140,7 +154,7 @@ impl Work {
         match cells.small().filter(|&n| n <= self.caps.cells) {
             Some(n) => {
                 let counts = self.at();
-                counts.largest_table = counts.largest_table.max(n as u64);
+                counts.largest_table = counts.largest_table.max(Some(n as u64));
                 Ok(n)
             }
             None => refuse(Code::TooLarge, format!("this needs a table of {cells} numbers; the limit is {}", self.caps.cells)),
@@ -150,8 +164,8 @@ impl Work {
     /// Say before a loop how many rows it is going to read, and how many numbers each has.
     pub fn read(&mut self, rows: usize, wide: usize) -> Outcome<()> {
         let counts = self.at();
-        counts.rows += rows as u64;
-        counts.numbers = counts.numbers.saturating_add((rows as u64).saturating_mul(wide as u64));
+        counts.rows = Some(counts.rows.unwrap_or(0) + rows as u64);
+        counts.numbers = Some(counts.numbers.unwrap_or(0).saturating_add((rows as u64).saturating_mul(wide as u64)));
         if self.numbers() > self.caps.numbers {
             return refuse(Code::TooLong, format!("this reads more than {} numbers", self.caps.numbers));
         }
@@ -160,7 +174,7 @@ impl Work {
 
     /// The numbers that were read so far in all stages.
     pub fn numbers(&self) -> u64 {
-        self.stages.values().fold(0, |n, c| n.saturating_add(c.numbers))
+        self.stages.values().filter_map(|c| c.numbers).fold(0, u64::saturating_add)
     }
 
     /// Say before going through the points of a whole model how many there are. Only the oracles
@@ -187,7 +201,7 @@ impl Work {
 
     pub fn bits(&mut self, longest: u64) {
         let counts = self.at();
-        counts.bits = counts.bits.max(longest);
+        counts.bits = counts.bits.max(Some(longest));
     }
 
     /// Points of the whole model that were visited, in all stages but the oracle.
@@ -283,7 +297,7 @@ mod tests {
         assert_eq!(work.table([8; 1_024]).unwrap_err().code, Code::TooLarge);
         assert_eq!(work.joint(&Size::of(1)).unwrap_err().code, Code::TooLong);
         assert_eq!(work.joint(&Size::product([8; 1_024])).unwrap_err().code, Code::TooLong);
-        assert_eq!((work.visited(), work.stages[&Stage::Generate].largest_table), (0, 512));
+        assert_eq!((work.visited(), work.stages[&Stage::Generate].largest_table), (0, Some(512)));
         // a loop that needs no memory is stopped by the numbers it reads
         let mut steps = 0u64;
         let why = loop {

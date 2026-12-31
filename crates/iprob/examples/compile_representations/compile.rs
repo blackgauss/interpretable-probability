@@ -15,6 +15,15 @@
 //! start, as a table without inputs has only one row. So [`Kept`] takes new laws and nothing else. For any other
 //! change [`Kept::laws`] says no and names the table, and [`reuse`] looks at every table again.
 //!
+//! | here | callers | nearest operation | what that lacks |
+//! |---|---|---|---|
+//! | [`reuse`] | the demo for other questions and for a changed table, the tests. Nothing that was measured | [`candidate`] | maps that somebody has already. It is `hierarchy::rebuild` and [`compile`] without the search |
+//! | [`asking`] | the demo, the tests, both with [`reuse`] for new readouts. Nothing that was measured | `Maps` as they were found | outputs that are asked for later stay whole |
+//! | [`Kept`] | `bench.rs` for 100 answers, the demo, the tests; for expressions and for sums | `finite::ready` | new laws on the blocks, and the refusal of any other change |
+//! | `with` | [`Kept::model`], [`Kept::given`] | `Expr::then` and its like | the same expression with some other tables |
+//!
+//! None of them adds or multiplies chances in a new way: that is all in `finite` and in [`crate::local`].
+//!
 //! **If something is over a limit.** With [`Mode::Auto`] a search that is stopped, or a smaller model that cannot be
 //! planned, leaves the model as given, and the reason is kept. If that is over a limit too, nothing has been
 //! worked out and the refusal has both reasons. There is no other way out, and no answer that is only close.
@@ -59,8 +68,7 @@ pub struct Candidate {
 
 // ------------------------------------------------------------------ costs
 
-/// Nanoseconds for each stage. As an estimate it comes from the shapes alone, before the stage. What was observed is in
-/// [`Work::stages`], and [`Cost::observed`] puts it into the same form. The two are never mixed.
+/// Nanoseconds for each stage, as estimated from the shapes alone or as seen. [`Choice`] has both, and they are never mixed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cost {
@@ -73,9 +81,11 @@ pub struct Cost {
 }
 
 /// Nanoseconds for one of each, from pilot seeds 900 and 901 of `tree/mod8` with 16 to 1,024 leaves, on one machine that was
-/// also in use by others. There the estimates of single stages were within a factor of about two of what was seen, and in the
-/// worst case within three, for the few long fractions of two blocks. For tables with fewer than about 50 numbers the names
-/// take longer to write than the numbers, and that is not in here. A wrong estimate costs time and never an answer.
+/// also in use by others. In its quieter minutes single stages took between half and three times the estimate, and most when a
+/// few long fractions of two blocks were multiplied. In busy minutes everything took two to three times as long, with maps and
+/// without. Two things are known to be missing. In a chain that is repeated the fractions get long, and there carrying out took up to
+/// 16 times the estimate, again with maps and without. For tables with fewer than about 50 numbers the names take longer to
+/// write than the numbers, up to ten times for a sum. A wrong estimate costs time and never an answer.
 mod rate {
     /// To find and check maps, for each number in the tables as given.
     pub const DISCOVER: u64 = 100;
@@ -84,16 +94,24 @@ mod rate {
     /// To carry out, for each addition and multiplication of the estimate. Many of those of a table with zeros are
     /// skipped, and those on long fractions take longer.
     pub const EXECUTE: u64 = 300;
-    /// To write and to check, for each number in the tables that the certificate holds. The check carries the plan out again,
-    /// which comes on top.
+    /// To write, for each number in the tables that the certificate holds.
     pub const WRITE: u64 = 200;
+    /// To check a proof, for each number in the tables of its model. The plan is carried out again, which comes on top.
     pub const CHECK: u64 = 1_300;
+    /// To read the model as given next to the proofs and compare it with the maps, for each number in its tables.
+    pub const COMPARE: u64 = 300;
 }
 
 impl Cost {
-    pub fn observed(work: &Work) -> Self {
-        let wall = |s: Stage| work.stages.get(&s).map_or(0, |c| c.wall_ns);
-        Self { discover: wall(Stage::Discover), plan: wall(Stage::Plan), execute: wall(Stage::Execute), write: wall(Stage::Write), check: wall(Stage::Check) }
+    /// Do something and see how long each stage of it took.
+    fn seen(work: &mut Work, something: impl FnOnce(&mut Work) -> Outcome<Compiled>) -> Outcome<Compiled> {
+        let wall = |work: &Work| [Stage::Discover, Stage::Plan, Stage::Execute, Stage::Write, Stage::Check].map(|s| work.stages.get(&s).map_or(0, |c| c.wall_ns));
+        let before = wall(work);
+        let mut done = something(work)?;
+        let after = wall(work);
+        let [discover, plan, execute, write, check] = std::array::from_fn(|k| after[k] - before[k]);
+        done.choice.seen = Self { discover, plan, execute, write, check };
+        Ok(done)
     }
 
     /// Everything that is still to be done if the maps are there. The search is not in it, as it is done by then.
@@ -101,12 +119,13 @@ impl Cost {
         [self.plan, self.execute.saturating_mul(uses), self.write, self.check].into_iter().fold(0, u64::saturating_add)
     }
 
-    /// `written` are the numbers in all tables of the certificate, and `run` is the plan that is carried out.
-    fn expected(discover: u64, tables: u64, written: u64, run: &Estimate) -> Self {
+    /// `proved` are the numbers in the tables of the model that is run, and `compared` those of the model as given if it is another
+    /// one. `run` is the plan that is carried out.
+    fn expected(discover: u64, tables: u64, proved: u64, compared: u64, run: &Estimate) -> Self {
         let operations = small(&Size(&run.additions.0 + &run.multiplications.0));
         let execute = operations.saturating_mul(rate::EXECUTE);
-        let check = written.saturating_mul(rate::CHECK).saturating_add(execute);
-        Self { discover, plan: tables * rate::PLAN, execute, write: written.saturating_mul(rate::WRITE), check }
+        let check = [proved.saturating_mul(rate::CHECK), compared.saturating_mul(rate::COMPARE), execute].into_iter().fold(0, u64::saturating_add);
+        Self { discover, plan: tables * rate::PLAN, execute, write: proved.saturating_add(compared).saturating_mul(rate::WRITE), check }
     }
 }
 
@@ -124,13 +143,15 @@ pub struct Choice {
     pub reduced: Option<Estimate>,
     /// The same as times, with all stages, for the model as given and for the smaller one.
     pub expected: [Option<Cost>; 2],
+    /// What this file did took so long, with both plans if both were made, and one use. The check is not in it, as it is done elsewhere.
+    pub seen: Cost,
     pub take_reduced: bool,
     pub why: String,
 }
 
 impl Choice {
     fn new(mode: Mode) -> Self {
-        Self { mode, plain: None, reduced: None, expected: [None, None], take_reduced: false, why: String::new() }
+        Self { mode, plain: None, reduced: None, expected: [None, None], seen: Cost::default(), take_reduced: false, why: String::new() }
     }
 
     /// The search is done and its time is gone either way, so only what is left counts. A tie goes to the
@@ -170,8 +191,9 @@ pub struct Compiled {
     pub observed: Counts,
 }
 
-/// The most tables in one inner proof. The old checker needs a whole proof in memory at once. For a tree with all
-/// eight values it takes about 130 KiB for each table, so this stays well below 512 MiB, with the model as given next to it.
+/// The most tables in one inner proof. The old checker needs a whole proof in memory at once. For the 2,047 tables of a tree
+/// with 1,024 leaves and all eight values that was 125 MiB. With 4,096 leaves one proof for everything did not fit into
+/// 512 MiB. Cut like this, checking the record took 332 MiB, with the model as given in it.
 pub const PIECE: usize = 1 << 10;
 
 type Planned = (Plan, finite::Ready);
@@ -185,23 +207,42 @@ fn plan(expr: &Expr, question: &Question, work: &mut Work) -> Outcome<Planned> {
 
 /// All that can go wrong with a smaller model once it is there, before anything is worked out.
 fn pieces(small: &Expr, question: &Question, work: &mut Work) -> Outcome<Pieces> {
-    Ok((plan(small, question, work)?, cut(small, PIECE)?))
+    Ok((plan(small, question, work)?, work.stage(Stage::Plan, |_| cut(small, PIECE))?))
 }
 
 pub fn compile(program: &Program, question: &Question, mode: Mode, work: &mut Work) -> Outcome<Compiled> {
-    let expr = match program {
-        Program::Expr(expr) => expr,
-        Program::Sum(sum) => return add_up(sum, question, Order::Balanced, mode, work),
-    };
-    let numbers = small(&expr.flat().entries());
-    let tables = expr.flat().nodes.len() as u64;
+    match program {
+        Program::Expr(expr) => Cost::seen(work, |work| choose(program, expr, question, mode, work)),
+        Program::Sum(sum) => add_up(sum, question, Order::Balanced, mode, work),
+    }
+}
+
+/// How many lists and objects of the JSON text of an expression are inside each other. A table has five, down to the labels of a wire.
+fn nested(expr: &Expr) -> usize {
+    match expr.op() {
+        Op::Then(parts) | Op::Beside(parts) => 2 + parts.iter().map(nested).max().unwrap_or(0),
+        Op::Repeat(body, _) => 2 + nested(body),
+        Op::Table(_) | Op::Pick(_) => 5,
+    }
+}
+
+fn choose(program: &Program, expr: &Expr, question: &Question, mode: Mode, work: &mut Work) -> Outcome<Compiled> {
+    // every certificate has the model as given in it, two levels down
+    let deep = nested(expr) + 2;
+    if deep > DEEPEST {
+        return refuse(Code::Unsupported, format!("the model as given is nested {deep} deep, and no certificate of more than {DEEPEST} can be read back"));
+    }
+    let (numbers, tables) = work.stage(Stage::Plan, |_| {
+        let flat = expr.flat();
+        Ok((small(&flat.entries()), flat.nodes.len() as u64))
+    })?;
     let search = numbers.saturating_mul(rate::DISCOVER);
     let mut choice = Choice::new(mode);
     // The planner says what the model as given would take. Nothing is worked out for that.
     let plain = (mode != Mode::On).then(|| plan(expr, question, work));
     if let Some(Ok((p, _))) = &plain {
         choice.plain = Some(p.estimate.clone());
-        choice.expected[0] = Some(Cost::expected(0, tables, numbers, &p.estimate));
+        choice.expected[0] = Some(Cost::expected(0, tables, numbers, 0, &p.estimate));
     }
     // Maps cannot save more than all of the execution, so a search that takes longer than that is not started.
     let most = choice.expected[0].map(|c| c.execute);
@@ -217,8 +258,7 @@ pub fn compile(program: &Program, question: &Question, mode: Mode, work: &mut Wo
     };
     if let (Some(Ok(c)), Some(Ok(((p, _), _)))) = (&candidate, &found) {
         choice.reduced = Some(p.estimate.clone());
-        let written = numbers.saturating_add(small(&c.reduced.flat().entries()));
-        choice.expected[1] = Some(Cost::expected(search, tables, written, &p.estimate));
+        choice.expected[1] = Some(Cost::expected(search, tables, small(&c.reduced.flat().entries()), numbers, &p.estimate));
     }
     // why there is no smaller model, if somebody looked for one
     let none = match (&candidate, &found) {
@@ -256,14 +296,18 @@ pub fn compile(program: &Program, question: &Question, mode: Mode, work: &mut Wo
 }
 
 /// More draws than this are not added up from the left, as every draw is one more level of an expression, and going through one
-/// takes stack for each level.
-const LONGEST: usize = 1 << 11;
+/// takes stack for each level. In an optimized build 2,048 went well and 4,096 did not.
+const LONGEST: usize = 1 << 10;
 
 /// A sum, added up in this order. [`compile`] takes the balanced one: it has as many operations, but the fractions stay short for
 /// longer, and a proof can hold more draws. Here the model as given has no plan of its own, as an [`Expr`] cannot hold it. Without
 /// maps every count is a class of its own, which is the same way of adding with larger tables. So there is nothing to
 /// choose: fewer classes never make a table larger, and [`Mode::Auto`] is [`Mode::On`].
 pub fn add_up(sum: &Sum, question: &Question, order: Order, mode: Mode, work: &mut Work) -> Outcome<Compiled> {
+    Cost::seen(work, |work| fold(sum, question, order, mode, work))
+}
+
+fn fold(sum: &Sum, question: &Question, order: Order, mode: Mode, work: &mut Work) -> Outcome<Compiled> {
     if order == Order::Left && sum.uses.len() > LONGEST {
         return refuse(Code::Unsupported, format!("{} draws from the left are too deep; the limit is {LONGEST}", sum.uses.len()));
     }
@@ -279,9 +323,9 @@ pub fn add_up(sum: &Sum, question: &Question, order: Order, mode: Mode, work: &m
     let planned = pieces(&found.reduced, question, work)?;
     let run = planned.0 .0.estimate.clone();
     let flat = found.reduced.flat();
-    let written = small(&flat.entries()).saturating_add(sum.draws.iter().map(Vec::len).sum::<usize>() as u64);
+    let given = sum.draws.iter().map(Vec::len).sum::<usize>() as u64;
     let mut choice = Choice::new(mode);
-    choice.expected[1] = Some(Cost::expected(0, flat.nodes.len() as u64, written, &run));
+    choice.expected[1] = Some(Cost::expected(0, flat.nodes.len() as u64, small(&flat.entries()), given, &run));
     choice.reduced = Some(run);
     choice.take_reduced = mode != Mode::Off;
     choice.why = if choice.take_reduced { "a sum has no plan without classes" } else { "maps are switched off, so every count is a class of its own" }.into();
@@ -364,7 +408,7 @@ fn certify(program: &Program, question: &Question, found: &Candidate, (planned, 
     let (mut proofs, mut laws, mut total) = (Vec::<String>::new(), Vec::<Vec<Rational>>::new(), Counts::default());
     let (mut planned, mut answer) = (Some(planned).filter(|_| parts.len() == 1), None);
     for k in 0..parts.len() {
-        let expr = piece(small, &parts, k, &laws)?;
+        let expr = work.stage(Stage::Plan, |_| piece(small, &parts, k, &laws))?;
         let last = k + 1 == parts.len();
         let ask = if last { question.clone() } else { Question::about(&[&expr.to()[0].name()]) };
         let ready = match planned.take() {
@@ -712,12 +756,12 @@ mod tests {
     #[test]
     fn what_each_mode_takes() {
         let done = |id: &str, mode: Mode| {
-            let (given, mut work) = (case(id), work());
-            let done = compile(&given.program, &given.question, mode, &mut work).unwrap();
+            let given = case(id);
+            let done = compile(&given.program, &given.question, mode, &mut work()).unwrap();
             assert!(accepted(&done.certificate), "{id} {mode:?}");
             assert_eq!(done.choice.take_reduced, matches!(done.certificate, Certificate::Reduced(_)));
-            let seen = Cost::observed(&work);
-            assert!(seen.execute > 0 && seen.check == 0);
+            let seen = done.choice.seen;
+            assert!(seen.execute > 0 && seen.plan > 0 && seen.check == 0 && (seen.discover > 0) == done.candidate.is_some());
             done
         };
         let once = Mode::Auto { uses: 1 };
@@ -927,9 +971,24 @@ mod tests {
                 let (certificate, answer) = kept.certify(&laws, &mut work()).unwrap();
                 let Certificate::Reduced(record) = certificate else { panic!() };
                 assert!(record.program == given.text() && rows(&answer) == direct(&other, of, labels));
+                let verdict = crate::recheck::replay(&record.text(&mut work()).unwrap());
+                assert!(matches!(verdict, Verdict::Accepted(_)), "{ask} {order:?} {mode:?}: {verdict:?}");
                 assert!(kept.answer(&[(1, law(&mut g, 2))], &mut work()).is_err() && kept.answer(&[(6, law(&mut g, 2))], &mut work()).is_err());
             }
         }
+    }
+
+    /// From the left there is a limit, and nothing is made before it is seen. The balanced order has none of its own.
+    #[test]
+    fn a_long_sum_from_the_left_is_refused() {
+        let coin = vec![Q(Rational::new(1.into(), 4.into())), Q(Rational::new(3.into(), 4.into()))];
+        let n = LONGEST + 1;
+        let wire = crate::plan::Named { name: "parity".into(), labels: vec!["even".into(), "odd".into()] };
+        let read = crate::structural::ReadOut { wire, of: (0..=n).map(|k| k % 2).collect() };
+        let sum = Sum { draws: vec![coin; n], uses: (0..n).collect(), reads: vec![read] };
+        let mut work = work();
+        assert_eq!(add_up(&sum, &Question::about(&["parity"]), Order::Left, Mode::On, &mut work).unwrap_err().code, Code::Unsupported);
+        assert!(work.stages.is_empty());
     }
 
     /// A long tree has several proofs. Each can be checked on its own, and the last has the answer.
@@ -945,7 +1004,9 @@ mod tests {
         }
         assert_eq!(on.observed.nodes, 1_200 + record.parts.len() as u64 - 1);
         let mut work = work();
-        assert_eq!(Record::read(&record.text(&mut work).unwrap(), &mut work).unwrap(), record);
+        let text = record.text(&mut work).unwrap();
+        assert!(matches!(crate::recheck::replay(&text), Verdict::Accepted(_)));
+        assert_eq!(Record::read(&text, &mut work).unwrap(), record);
     }
 
     #[test]
@@ -955,7 +1016,17 @@ mod tests {
         let long = (0..70).fold(four(false).unwrap(), |inner, _| Expr::then(vec![inner]).unwrap());
         let question = Question::about(&["in_ab"]);
         for mode in [Mode::On, Mode::Off] {
-            assert_eq!(compile(&Program::Expr(long.clone()), &question, mode, &mut work()).unwrap_err().code, Code::Unsupported);
+            let mut work = work();
+            assert_eq!(compile(&Program::Expr(long.clone()), &question, mode, &mut work).unwrap_err().code, Code::Unsupported);
+            assert!(work.stages.is_empty(), "it is refused before anything is done");
+        }
+        // a tree that is as deep as it is long: the last one that can be done, and the first one that cannot
+        for (leaves, right) in [(30, true), (31, false)] {
+            let given = case(&format!("tree/comb/n{leaves}/s900/parity"));
+            assert_eq!(nested(given.program.expr().unwrap()) + 1, depth(&given.program.text()));
+            for mode in [Mode::On, Mode::Off, Mode::Auto { uses: 1 }] {
+                assert_eq!(compile(&given.program, &given.question, mode, &mut work()).is_ok(), right, "{leaves} {mode:?}");
+            }
         }
     }
 }

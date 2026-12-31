@@ -1,39 +1,83 @@
 {
   "format": "compile_representations/1",
-  "frozen": false,
-  "about": "A draft. While `frozen` is false, `run` and every seed under `confirm` are refused. The program holds this file, so a change needs a new build. `open` has to be empty before the freeze.",
+  "frozen": true,
+  "about": "Fixed after the last pilot and before the full run. The program holds this file and compares it with the one in a run. Seeds from 900 on were free for tests and pilots. Those under `confirm` were refused by the program until `frozen` was true, and nothing was made from them before.",
   "pilot": {
-    "tree/mod8": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["parity", "mod4", "mod8"], "timed": [16, 64], "hundred": [16, 64], "tiny": [4] },
-    "tree/even": { "sizes": [4, 16, 64], "seeds": [900], "asks": ["parity", "mod8"], "timed": [64], "hundred": [64], "tiny": [4] },
-    "tree/planted": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["block"], "timed": [64], "hundred": [64], "tiny": [4] },
-    "tree/noisy": { "sizes": [4, 16, 64], "seeds": [900], "asks": ["block"], "timed": [64], "hundred": [64], "tiny": [] },
-    "tree/random": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["parity"], "timed": [64], "hundred": [64], "tiny": [4] },
-    "sum/coins": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["parity", "seven", "count"], "timed": [64], "hundred": [64], "tiny": [4, 16] },
-    "sum/shared": { "sizes": [4, 16], "seeds": [900], "asks": ["parity", "seven", "count"], "tiny": [4] },
-    "chain/blocks": { "sizes": [8, 16, 32], "seeds": [900, 901], "asks": ["block", "state"], "timed": [32], "hundred": [32] },
-    "chain/support": { "sizes": [8, 16, 32], "seeds": [900], "asks": ["block"] },
-    "chain/nearly": { "sizes": [8, 16, 32], "seeds": [900], "asks": ["block"] },
-    "wide/coins": { "sizes": [64], "seeds": [900], "asks": ["first", "all"] }
+    "tree/mod8": { "sizes": [4, 16, 64, 256, 1024, 4096], "seeds": [900], "asks": ["parity", "mod4", "mod8"], "timed": [16, 64], "hundred": [16, 64, 1024], "tiny": [4] },
+    "tree/even": { "sizes": [4, 64, 1024], "seeds": [900], "asks": ["parity"], "timed": [64], "hundred": [64, 1024], "tiny": [4] },
+    "tree/planted": { "sizes": [4, 16, 64, 1024], "seeds": [900, 901], "asks": ["block"], "timed": [64], "hundred": [16, 64, 1024], "tiny": [4] },
+    "tree/noisy": { "sizes": [4, 16, 64, 1024], "seeds": [900], "asks": ["block"], "timed": [64], "hundred": [16, 64], "tiny": [] },
+    "tree/random": { "sizes": [4, 16, 64, 256], "seeds": [900], "asks": ["parity"], "timed": [64], "hundred": [16], "tiny": [4] },
+    "sum/coins": { "sizes": [4, 16, 64, 256, 1024, 4096], "seeds": [900], "asks": ["parity", "seven", "count"], "timed": [64], "hundred": [64, 1024], "tiny": [4, 16] },
+    "sum/shared": { "sizes": [4, 16], "seeds": [900], "asks": ["parity"], "tiny": [4] },
+    "chain/blocks": { "sizes": [8, 16, 32, 64], "seeds": [900], "asks": ["block", "state"], "timed": [16, 32], "hundred": [16, 32] },
+    "chain/support": { "sizes": [8, 32, 64], "seeds": [900], "asks": ["block"] },
+    "chain/nearly": { "sizes": [8, 32, 64], "seeds": [900], "asks": ["block"] },
+    "wide/coins": { "sizes": [64, 1024], "seeds": [900], "asks": ["first", "all"] }
   },
   "confirm": {
-    "tree/mod8": { "sizes": [4, 8, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["parity", "mod4", "mod8"] },
-    "tree/planted": { "sizes": [4, 8, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["block"] },
-    "tree/random": { "sizes": [4, 16, 64, 256], "seeds": [601, 602, 603, 604, 605], "asks": ["parity"] },
-    "sum/coins": { "sizes": [4, 8, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["parity", "seven", "count"] },
-    "chain/blocks": { "sizes": [8, 16, 32, 64], "seeds": [601, 602, 603, 604, 605], "asks": ["block", "state"] }
+    "tree/mod8": { "sizes": [4, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["parity", "mod4", "mod8"], "timed": [16, 64, 1024], "hundred": [16, 64, 1024], "tiny": [4] },
+    "tree/even": { "sizes": [4, 16, 64, 1024], "seeds": [601, 602, 603, 604, 605], "asks": ["parity"], "timed": [64], "hundred": [64, 1024], "tiny": [4] },
+    "tree/planted": { "sizes": [4, 16, 64, 1024], "seeds": [601, 602, 603, 604, 605], "asks": ["block"], "timed": [16, 64], "hundred": [16, 64, 1024], "tiny": [4] },
+    "tree/noisy": { "sizes": [4, 16, 64, 1024], "seeds": [601, 602, 603, 604, 605], "asks": ["block"], "timed": [16, 64], "hundred": [16, 64], "tiny": [] },
+    "tree/random": { "sizes": [4, 16, 64, 256], "seeds": [601, 602, 603, 604, 605], "asks": ["parity"], "timed": [16, 64], "hundred": [16], "tiny": [4] },
+    "sum/coins": { "sizes": [4, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["parity", "seven", "count"], "timed": [64, 1024], "hundred": [64, 1024], "tiny": [4, 16] },
+    "sum/shared": { "sizes": [4, 16], "seeds": [601, 602, 603, 604, 605], "asks": ["parity"], "tiny": [4] },
+    "chain/blocks": { "sizes": [8, 16, 32, 64], "seeds": [601, 602, 603, 604, 605], "asks": ["block", "state"], "timed": [16, 32], "hundred": [16, 32] },
+    "chain/support": { "sizes": [8, 32, 64], "seeds": [601, 602, 603, 604, 605], "asks": ["block"], "timed": [32] },
+    "chain/nearly": { "sizes": [8, 32, 64], "seeds": [601, 602, 603, 604, 605], "asks": ["block"], "timed": [32] },
+    "wide/coins": { "sizes": [64, 1024], "seeds": [601], "asks": ["first", "all"] }
   },
   "limits": { "seconds": 60, "memory_kib": 524288, "threads": 1, "cells": 1000000, "numbers": 500000000, "record_bytes": 67108864, "assignments": 0 },
   "budget_minutes": 75,
+  "budget": "the last pilot, on a machine with a load of about 8 from other work, gives 63 minutes for 14,400 processes. If it takes longer it is finished all the same, and the report says how long it was",
   "samples": 7,
   "calls": 100,
   "tripwires": { "case": "tree/mod8/n1024/s900/parity", "ends": { "eager": "refused", "endless": "refused", "silent": "timed_out", "hungry": "failed" } },
   "ways": {
-    "tree": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "enumerate", "read", "on x100", "off x100", "maps, whole x100", "whole x100"],
-    "tree/mod8": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "residues", "enumerate", "read", "on x100", "off x100", "maps, whole x100", "whole x100", "residues x100"],
-    "tree/even": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "residues", "enumerate", "read", "on x100", "off x100", "maps, whole x100", "whole x100", "residues x100"],
+    "tree": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "enumerate", "read", "on x100", "off x100", "auto x100", "maps, whole x100", "whole x100"],
+    "tree/mod8": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "residues", "enumerate", "read", "on x100", "off x100", "auto x100", "maps, whole x100", "whole x100", "residues x100"],
+    "tree/even": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "residues", "enumerate", "read", "on x100", "off x100", "auto x100", "maps, whole x100", "whole x100", "residues x100"],
     "sum": ["on", "off", "auto", "maps, whole", "count", "capped", "wrapped", "residues", "enumerate", "read", "on x100", "maps, whole x100", "count x100", "wrapped x100"],
-    "chain": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "ahead", "read", "on x100", "off x100", "maps, whole x100", "whole x100", "ahead x100"],
+    "chain": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "ahead", "read", "on x100", "off x100", "auto x100", "maps, whole x100", "whole x100", "ahead x100"],
     "wide": ["on", "off", "auto", "whole", "read"]
   },
-  "open": ["which sizes fit into the budget", "the cost rule of `auto`", "sums and several proofs are not built yet"]
+  "largest": { "off x100": 16, "off x100 for tree/noisy": 0, "auto x100": 16, "auto x100 for tree/noisy": 0, "auto x100 for chain/blocks": 0, "count x100": 64, "residues x100": 64,
+    "read for mod4": 0, "read for mod8": 0, "read for seven": 0, "read for count": 0, "read for state": 0, "on x100 for tree/mod8": 64, "on x100 for mod4": 64, "on x100 for mod8": 16, "on x100 for block": 64, "on x100 for seven": 64, "on x100 for state": 16, "on x100 for count": 0, "wrapped x100 for count": 64, "residues for seven": 0, "residues for count": 0 },
+  "candidates": {
+    "tree, chain, wide, four": "one candidate, found going back from the question: the coarsest map of each wire for which every table is exact, and for a repeated step the coarsest stable refinement of what is asked. Points are told apart by comparing rows. No keys of the symmetry package, no proposals, no learning",
+    "sum": "one candidate: the map with the fewest classes that is good for the read, added up in a balanced order. Another order is not tried",
+    "supplied": "the wiring of the trees and chains, that a sum is a sum, and the balanced order",
+    "found": "all maps. The widths under `criteria` are only used by `summarize.py`, after the run"
+  },
+  "costs": {
+    "choice": "`auto` compares estimates from shapes alone: nanoseconds for one number read (100), one table planned (9000), one operation (300), one number written (200), one number checked (1300), one number compared (300). They are from pilot seeds 900 and 901 on this machine and are in `compile.rs`",
+    "total": "all stages but `generate`, `parse` and `oracle`: finding, planning, carrying out, writing the certificate and checking it. For ` x100` new laws are made outside of the time",
+    "memory": "the peak of the process, seen from outside every 3 ms and read by itself after each stage. `live_bytes` counts every allocation, in round 0 only"
+  },
+  "build": "cargo build --release: opt-level 3, thin LTO, one codegen unit, no other flags. The tools, the machine, the revision, all changes to it and the sums of all sources are in `machine.json` of a run",
+  "rules": {
+    "why some ways have a largest size": "to keep the run within its budget. What was left out was slower than another way of its kind in the pilot, or is the same as for another question: `read` does not depend on the question, and `on x100` took 7 s for `tree/mod8/n1024/s900/parity` where `whole x100` took 0.9 s",
+    "a size is timed": "seven rounds of one process for each way, after a round 0 that counts memory. The order of the ways moves on by one in each round. The number of a way is the median of the seven, and the smallest and largest are given too. All processes are run one after the other with one thread",
+    "faster": "on every one of the five seeds the median is at least 20 % lower. A regime is one shape, question and size. The speed gate is passed if `on`, with proof and check, is faster than `off` and faster than the strongest direct way in one and the same regime",
+    "strongest": "of all direct baselines the one with the lowest median for that very case, chosen after the run. This is in favour of the baselines",
+    "exact": "passed if no answer is wrong, no certificate is rejected, every certificate with maps is accepted, and every answer of the compiler is compared with a direct way. A certificate for the model as given can be too large for the old checker or for the memory. It is then named as not checked and does not stop the gate, as nothing of the new rule is in it",
+    "wrong records": "are tried by `check` and by the tests and not by a run",
+    "unfinished": "a run that stops goes on with the same command. A fault that makes it invalid ends it, and nothing is tuned after that",
+    "silent": "of the four attempts that have to be stopped, `silent` has a clock of 2 s and not 60, as it would run for ever anyway",
+    "not tried": "A way that is stopped by the clock or runs out of memory at one size is not tried at that size or above for the same shape and question.",
+    "baselines": "A way counts as a direct baseline if it gets the same program and question and nothing else. `residues` is told the hidden orders, and `enumerate` is only for tiny models, so neither counts. `wrapped` finds its period from the question, so it does.",
+    "random models": "`auto` has to decline them from 16 leaves on. With 4, the last gate alone, of which only the parity is asked, saves enough to pay.",
+    "reuse": "with ` x100` there is one certificate, for the laws of the model as given. It covers the tables and the maps, which do not depend on the laws. The other answers have no proof of their own",
+    "one answer": "The time of `on`, `off` and `auto` has the proof and its check. No direct way has a proof."
+  },
+  "learned": "stopped after the pilot, `measure learn pilot`: with training on 20 other chains the learned order read 171,072, 44,544 and 140,896 numbers on ten chains each of blocks, support and nearly, and splitting until nothing changes read 146,048, 37,056 and 66,656, for the same blocks. The rule without learning stays",
+  "criteria": {
+    "faster_by": 0.2,
+    "widths": { "tree/mod8": { "parity": 2, "mod4": 4, "mod8": 8 }, "tree/even": { "parity": 2, "mod4": 4, "mod8": 8 }, "tree/planted": { "block": 2 }, "tree/noisy": { "block": 2 } },
+    "incompressible": { "tree/random": 16 },
+    "scale": { "tree/mod8": ["parity", "mod4"], "sum/coins": ["parity", "seven"] },
+    "scale_size": 1024
+  },
+  "open": []
 }

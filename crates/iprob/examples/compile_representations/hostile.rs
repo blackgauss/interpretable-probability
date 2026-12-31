@@ -9,7 +9,7 @@
 //! way in which the draws can come out is gone through one by one. Neither looks at a record.
 
 use crate::cases::{four, Case};
-use crate::compile::{compile, Certificate, Mode};
+use crate::compile::{compile, Certificate, Kept, Law, Mode};
 use crate::expr::{bit, wire, Expr, Op, What, Wire};
 use crate::hierarchy::{discover, rebuild, Maps, Rebuilt};
 use crate::plan::{prove, refuse, Answer, Code, Limits, Model, Named, Outcome, Question, Rules, Size, Q};
@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 pub fn check() -> Outcome<String> {
-    let all = [each_lie()?, every_change()?, random_maps(1_500)?, all_classes()?, random_sums(1_500)?];
+    let all = [each_lie()?, every_change()?, random_maps(1_500)?, all_classes()?, random_sums(1_500)?, new_laws(500)?];
     Ok(all.join("; "))
 }
 
@@ -245,7 +245,8 @@ fn forged(program: &str, question: &Question, maps: Vec<Vec<usize>>, how: How, s
             _ => unreachable!("a cut is not inside of a table"),
         });
         let asked = if k == cuts.len() { question.clone() } else { Question::about(&[&part.to()[0].name()]) };
-        let (uses, rest) = free.into_iter().partition(|&u| parts[u].at.starts_with(at));
+        let (mut uses, rest): (Vec<usize>, Vec<usize>) = free.into_iter().partition(|&u| parts[u].at.starts_with(at));
+        uses.sort_by_key(|&u| &parts[u].at);
         let model = Model::Finite(carved(part, &mut at.clone(), &done)?);
         let proof = prove(&model, &asked, &Rules::all(), &Limits::default(), &[])?;
         done.push((at.clone(), serde_json::from_value(proof["answer"].clone())?));
@@ -346,6 +347,12 @@ fn lies() -> Outcome<Vec<Lie>> {
         outputs[0].labels.reverse();
         rows[0].reverse();
     })?, "another answer"));
+    out.push(("the same wrong answer in the proof and in the record", change(&|r| {
+        let old = json!(r.answer).to_string();
+        let Answer::Table { rows, .. } = &mut r.answer else { return };
+        rows[0].reverse();
+        r.proofs[0] = r.proofs[0].replacen(&old, &json!(r.answer).to_string(), 1);
+    })?, "an inner proof: the answer has"));
     out.push(("mass is missing", change(&|r| r.program = edit(&r.program, "/expr/then/0/table/rows/0/1", json!("1/8")).expect("it is there"))?, "does not add to 1"));
     out.push(("a row of zeros", change(&|r| r.program = edit(&r.program, "/expr/then/1/repeat/body/table/rows/3", json!(["0", "0", "0", "0"])).expect("it is there"))?, "does not add to 1"));
     out.push(("a chance below 0", change(&|r| r.program = edit(&r.program, "/expr/then/1/repeat/body/table/rows/0", json!(["3/2", "-1/2", "0", "0"])).expect("it is there"))?, "is no chance"));
@@ -365,6 +372,13 @@ fn lies() -> Outcome<Vec<Lie>> {
     out.push(("maps for a wire that does not exist", change(&|r| if let How::Maps(p) = &mut r.how { p.of.push(0) })?, "wires that do not exist"));
     out.push(("no maps inside of the `repeat`", change(&|r| if let How::Maps(p) = &mut r.how { p.inside.clear() })?, "no maps for the inside"));
     out.push(("maps inside of a table", change(&|r| if let How::Maps(p) = &mut r.how { p.inside.push((0, p.inside[0].1.clone())) })?, "is no `repeat`"));
+
+    // ac | bd is kept by the step too, and has two blocks as well. So all names and labels fit if it is used before the first step
+    let mut before = places.clone();
+    before.of[0] = good.maps.len();
+    let crossed = [&good.maps[..], &[vec![0, 1, 0, 1]]].concat();
+    out.push(("other blocks before the first step than between two", text(&squashed(&plain, &good.question, &crossed, &before, &[])?)?, "same blocks all the time"));
+    out.push(("a wire without a name", change(&|r| r.program = r.program.replace(r#""name":"state""#, r#""name":"""#))?, "no name"));
 
     // what was right before something changed: a table, the start, the number of steps
     let old = |program: String| text(&Record { program, ..good.clone() });
@@ -399,6 +413,22 @@ fn lies() -> Outcome<Vec<Lie>> {
     out.push(("a part with inputs", parts(&|r| r.parts[0].at = vec![0, 1])?, "next to each other"));
     out.push(("a part at no place", parts(&|r| r.parts[0].at = vec![0, 0, 0, 7])?, "does not exist"));
     out.push(("a part inside of another that does not use it", parts(&|r| r.parts[1].at = vec![0, 0, 0, 0])?, "next to each other"));
+    out.push(("a part that uses one outside of it", parts(&|r| (r.parts[1].uses, r.parts[2].uses) = (vec![0], vec![1]))?, "is not inside of part"));
+    let only = |at: &[usize]| parts(&|r| r.parts = vec![Part { at: at.to_vec(), uses: vec![], proof: 0 }, Part { at: vec![], uses: vec![0], proof: 1 }]).map(|t| t.replacen(cut.proofs[2].as_str(), "", 1).replacen("{\"proof\":}\n", "", 1));
+    out.push(("a gate as a part", only(&[0, 1])?, "it is no draw of its own"));
+    out.push(("two wires as one part", only(&[0, 0])?, "it is no draw of its own"));
+    // the parts are proved, and the whole is proved for another law of the first one
+    let half = Squash::whole(tree.program.expr()?, &whole.maps, tree_places)?;
+    let law = |k: usize, turn: bool| -> Outcome<(Vec<usize>, Answer)> {
+        let mut law: Answer = serde_json::from_value(serde_json::from_str::<Value>(&cut.proofs[k])?["answer"].clone())?;
+        if let (true, Answer::Table { rows, .. }) = (turn, &mut law) {
+            rows[0].reverse();
+        }
+        Ok((halves[k].clone(), law))
+    };
+    let proof = prove(&Model::Finite(carved(&half, &mut vec![], &[law(0, true)?, law(1, false)?])?), &tree.question, &Rules::all(), &Limits::default(), &[])?;
+    let answer = serde_json::from_value(proof["answer"].clone())?;
+    out.push(("a part with another law than was proved", parts(&|r| (r.proofs[2], r.answer) = (proof.to_string(), Answer::clone(&answer)))?, "does not have the law that was proved"));
     // two children change places: the gates are not symmetric, as each wire has its own order of labels
     let mut other: Value = serde_json::from_str(&whole.program)?;
     let two = other.pointer_mut("/expr/then/0/then/0/beside").and_then(Value::as_array_mut).expect("it has two halves");
@@ -424,6 +454,12 @@ fn lies() -> Outcome<Vec<Lie>> {
     let mut sum = coins(&[r(1, 3), r(1, 4), r(1, 5)]);
     sum.uses = vec![0, 1, 1];
     out.push(("one draw of a sum taken for two", text(&summed(&sum, &ask("parity"), &[0, 1, 0, 1], Order::Balanced, |_| vec![])?)?, "one draw, and here it would be two"));
+
+    out.push(("a wire that goes nowhere", {
+        let mut v: Value = serde_json::from_str(&both.program)?;
+        v.pointer_mut("/expr/then/2/beside").and_then(Value::as_array_mut).expect("it is there").pop();
+        text(&Record { program: v.to_string(), ..both.clone() })?
+    }, "not used by the next step"));
 
     // a broken table that no question needs, and one that claims to have 2^64 rows. The proof is about 64 wires with one label each
     let unused = |rows: Value| edit(&both.program, "/expr/then/2/beside/1/table/rows", rows);
@@ -454,6 +490,12 @@ fn lies() -> Outcome<Vec<Lie>> {
         f(&mut other);
         text(&other)
     };
+    out.push(("no draws", change(&|r| r.program = r.program.replace("[0,1,2,3]", "[]"))?, "a sum needs a draw"));
+    let mut wrong: Value = folded(&sum, &[0, 1, 2, 2, 2], Order::Balanced, "two")?.to_json();
+    // 1 and 1 make 1
+    wrong["then"][0]["then"][1]["table"]["rows"][4] = json!(["0", "1", "0"]);
+    let how = How::Classes { map: 0, order: Order::Balanced };
+    out.push(("a table that adds wrongly", text(&forged(&good.program, &good.question, good.maps.clone(), how, &Expr::from_json(&wrong)?, &[])?)?, "the table that adds the uses"));
     out.push(("draws added in another order than said", change(&|r| r.how = How::Classes { map: 0, order: Order::Left })?, "another"));
     out.push(("another draw", change(&|r| r.program = r.program.replace("1/5", "1/6").replace("4/5", "5/6"))?, "about another model"));
     out.push(("a draw left out", change(&|r| r.program = r.program.replace("[0,1,2,3]", "[0,1,2]"))?, "not for the counts"));
@@ -465,6 +507,13 @@ fn lies() -> Outcome<Vec<Lie>> {
     let answer = |record: &Record| json!(record.answer).to_string();
     out.push(("a proof with two questions", text(&Record { proofs: vec![proof.replacen('{', r#"{"question":null,"#, 1)], ..whole.clone() })?, "a field twice"));
     out.push(("a record with two answers", text(&whole)?.replacen(r#"{"answer":"#, &format!(r#"{{"answer":{},"answer":"#, answer(&left)), 1), "right form"));
+    // the same inside of a line: whoever keeps the first of two equal fields reads something else than was checked
+    let (line, field) = (answer(&whole), r#""rows":"#);
+    out.push(("an answer with two tables of chances", text(&whole)?.replacen(&line, &line.replacen(field, r#""rows":[["1","0"]],"rows":"#, 1), 1), "a field twice"));
+    // the last line only, as the proof has the same answer
+    let (rest, end) = text(&whole)?.rsplit_once(&line).map(|(a, b)| (a.to_string(), b.to_string())).expect("the answer is there");
+    out.push(("two tables of chances in the answer of the record alone", rest + &line.replacen(field, r#""rows":[["1","0"]],"rows":"#, 1) + &end, "a field twice"));
+    out.push(("a question with two lists of outputs", text(&whole)?.replacen(r#""outputs":["parity"]"#, r#""outputs":["mod8"],"outputs":["parity"]"#, 1), "a field twice"));
     out.push(("another version of the rule", text(&whole)?.replacen("local_maps/1", "local_maps/2", 1), "another version"));
     out.push(("a line too many", text(&whole)? + "{}\n", "a line too many"));
     Ok(out)
@@ -490,6 +539,15 @@ fn each_lie() -> Outcome<String> {
     // a certificate that is right, and about something else than what was asked
     let (plain, moved) = (Program::Expr(four(false)?), Program::Expr(four(true)?));
     let mut bound = 0;
+    // a proof about the changed model, in which the model as given is written too, but before the other one
+    let proof = |program: &Program| match compile(program, &Question::about(&["in_ab"]), Mode::Off, &mut work())?.certificate {
+        Certificate::Plain(text) => Ok(text),
+        Certificate::Reduced(_) => refuse(Code::Malformed, "maps are switched off"),
+    };
+    let own = plain.text().replacen("expr", "finite", 1);
+    let two = proof(&moved)?.replacen('{', &format!(r#"{{"model":{own},"#), 1);
+    let said = about(&two, &plain.text(), &json!(Question::about(&["in_ab"])));
+    require(matches!(&said, Rejected(why) if why.contains("a field twice")), "a proof with two models is rejected")?;
     for mode in [Mode::On, Mode::Off] {
         let done = compile(&plain, &Question::about(&["in_ab"]), mode, &mut work())?;
         let certificate = match done.certificate {
@@ -508,17 +566,17 @@ fn each_lie() -> Outcome<String> {
 
 // ------------------------------------------------------------------ every single change
 
-/// Every way to change one thing in `v`.
-fn changes(v: &Value, out: &mut Vec<Value>) {
+/// Every way to change one thing in `v`, one after the other, as all of them at once can take 500 MiB.
+fn changes(v: &Value, out: &mut dyn FnMut(Value)) {
     match v {
         Value::Number(n) => {
             let n = n.as_u64().unwrap_or(0);
-            out.extend([json!(n + 1), json!(n.saturating_sub(1)), Value::Null].into_iter().filter(|w| w != v));
+            [json!(n + 1), json!(n.saturating_sub(1)), Value::Null].into_iter().filter(|w| w != v).for_each(out);
         }
         Value::String(text) => {
-            out.push(json!(format!("{text}0")));
+            out(json!(format!("{text}0")));
             if let Ok(x) = text.parse::<Rational>() {
-                out.extend([&x + r(1, 1_000), &x + rat_int(1), -x].iter().map(|x| json!(x.to_string())).filter(|w| w != v));
+                [&x + r(1, 1_000), &x + rat_int(1), -x].iter().map(|x| json!(x.to_string())).filter(|w| w != v).for_each(out);
             }
         }
         Value::Array(all) => {
@@ -528,29 +586,27 @@ fn changes(v: &Value, out: &mut Vec<Value>) {
                     f(&mut all);
                     Value::Array(all)
                 };
-                out.push(edit(&|l| drop(l.remove(k))));
-                out.push(edit(&|l| l.push(l[k].clone())));
-                out.extend((k > 0).then(|| edit(&|l| l.swap(k - 1, k))).filter(|w| w != v));
-                let mut inner = vec![];
-                changes(&all[k], &mut inner);
-                out.extend(inner.into_iter().map(|w| edit(&|l| l[k] = w.clone())));
+                out(edit(&|l| drop(l.remove(k))));
+                out(edit(&|l| l.push(l[k].clone())));
+                if let Some(other) = (k > 0).then(|| edit(&|l| l.swap(k - 1, k))).filter(|w| w != v) {
+                    out(other);
+                }
+                changes(&all[k], &mut |w| out(edit(&|l| l[k] = w.clone())));
             }
         }
         Value::Object(all) => {
             for (name, inner) in all {
                 let mut less = all.clone();
                 less.remove(name);
-                out.push(Value::Object(less));
-                let mut some = vec![];
-                changes(inner, &mut some);
-                out.extend(some.into_iter().map(|w| {
+                out(Value::Object(less));
+                changes(inner, &mut |w| {
                     let mut all = all.clone();
                     all.insert(name.clone(), w);
-                    Value::Object(all)
-                }));
+                    out(Value::Object(all));
+                });
             }
         }
-        _ => out.push(json!(0)),
+        _ => out(json!(0)),
     }
 }
 
@@ -583,21 +639,26 @@ fn every_change() -> Outcome<String> {
         is_true(&text)?;
         let lines: Vec<&str> = text.lines().collect();
         for (k, line) in lines.iter().enumerate() {
-            let mut all = vec![];
-            changes(&serde_json::from_str(line)?, &mut all);
-            for other in all {
+            let mut one = |other: Value| {
                 let other = other.to_string();
                 let text = [&lines[..k], &[&other], &lines[k + 1..]].concat().join("\n");
                 tried += 1;
                 match replay(&text) {
-                    Rejected(_) => {}
+                    Rejected(_) => Ok(()),
                     Accepted(_) => {
                         kept += 1;
-                        is_true(&text)?;
+                        is_true(&text)
                     }
-                    Verdict::Unsupported(why) => return refuse(Code::Malformed, format!("a small record was not checked: {why}: {other}")),
+                    Verdict::Unsupported(why) => refuse(Code::Malformed, format!("a small record was not checked: {why}: {other}")),
                 }
-            }
+            };
+            let mut all = Ok(());
+            changes(&serde_json::from_str(line)?, &mut |other| {
+                if all.is_ok() {
+                    all = one(other);
+                }
+            });
+            all?;
         }
     }
     Ok(format!("{tried} single changes, of which {kept} were accepted and are true"))
@@ -825,6 +886,50 @@ fn random_sums(turns: usize) -> Outcome<String> {
     Ok(format!("{turns} random sums: {accepted} accepted, all true"))
 }
 
+// ------------------------------------------------------------------ the same maps with other laws
+
+/// What was compiled once is used for new laws of the draws, some of them with zeros. Every answer has to be that of the
+/// model with these laws, and every certificate has to be about it.
+fn new_laws(turns: usize) -> Outcome<String> {
+    let rng = &mut ChaCha8Rng::seed_from_u64(909);
+    let mut answers = 0;
+    for turn in 0..turns {
+        let (program, question) = if turn % 4 == 0 {
+            let sum = coins(&(0..rng.random_range(1..=6)).map(|_| r(rng.random_range(0..=7), 7)).collect::<Vec<_>>());
+            (Program::Sum(sum), Question::about(&[["parity", "two", "count"][turn / 4 % 3]]))
+        } else {
+            let expr = some_model(rng)?;
+            let name = expr.to()[rng.random_range(0..expr.to().len())].name();
+            (Program::Expr(expr), Question::about(&[&name]))
+        };
+        let mode = if turn % 5 == 0 { Mode::Off } else { Mode::On };
+        let kept = Kept::new(&program, &question, &compile(&program, &question, mode, &mut work())?)?;
+        let mut laws: Vec<Law> = vec![];
+        for (k, n) in kept.draws() {
+            if rng.random_bool(0.7) {
+                let mut weights: Vec<i64> = (0..n).map(|_| rng.random_range(0..4)).collect();
+                weights[rng.random_range(0..n)] += 1;
+                laws.push((k, weights.iter().map(|&w| r(w, weights.iter().sum())).collect()));
+            }
+        }
+        let other = kept.given(&laws)?;
+        let right = truth(&other, &question)?;
+        let (certificate, said) = kept.certify(&laws, &mut work())?;
+        let certificate = match certificate {
+            Certificate::Plain(text) => text,
+            Certificate::Reduced(record) => text(&record)?,
+        };
+        for answer in [said, kept.answer(&laws, &mut work())?.0] {
+            require(answer.differs(&right).is_none(), &format!("turn {turn}: the answer for new laws is right: {}", other.text()))?;
+        }
+        let ask = |program: &Program| about(&certificate, &program.text(), &json!(question));
+        require(matches!(ask(&other), Accepted(_)), "the certificate for new laws is accepted")?;
+        require(other == program || matches!(ask(&program), Rejected(_)), "and not for the old ones")?;
+        answers += 1;
+    }
+    Ok(format!("{answers} answers for new laws from what was kept, all true and with a certificate"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,6 +937,16 @@ mod tests {
     #[test]
     fn wrong_records_are_rejected_for_their_reason() {
         println!("{}", each_lie().unwrap());
+    }
+
+    /// Print one wrong record and what the check says: `LIE='a circle' cargo test .. one_wrong_record -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn one_wrong_record() {
+        let want = std::env::var("LIE").unwrap_or_default();
+        for (name, text, _) in lies().unwrap().iter().filter(|l| l.0 == want) {
+            println!("{text}{name}: {:?}", replay(text));
+        }
     }
 
     #[test]
@@ -848,6 +963,42 @@ mod tests {
     fn classes_are_accepted_only_if_all_pairs_agree() {
         println!("{}", all_classes().unwrap());
         println!("{}", random_sums(3_000).unwrap());
+    }
+
+    #[test]
+    fn what_is_kept_is_right_for_new_laws() {
+        println!("{}", new_laws(1_000).unwrap());
+    }
+
+    /// What is too deep, too long or too large is not read, and that is no `Rejected`. Nor is there a crash for any text.
+    #[test]
+    fn what_is_too_much_is_not_read() {
+        let good = text(&compiled(&Program::Expr(four(false).unwrap()), &["in_ab"]).unwrap()).unwrap();
+        let nested = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        let long = format!("1/{}", "7".repeat(200_000));
+        let wide = format!("[{}0]", "0,".repeat(3_000_000));
+        for text in [good.replacen("[0,0,1,1]", &nested, 1), good.replace("1/2", &long), good.replacen(r#""declined":["#, &format!(r#""declined":[{wide},"#), 1), " ".repeat((64 << 20) + 1)] {
+            assert!(text != good);
+            let said = replay(&text);
+            assert!(matches!(said, Verdict::Unsupported(_)), "{said:?}");
+        }
+        let rng = &mut ChaCha8Rng::seed_from_u64(906);
+        for _ in 0..20_000 {
+            let mut bytes = good.clone().into_bytes();
+            for _ in 0..rng.random_range(1..4) {
+                let (a, b) = (rng.random_range(0..bytes.len()), rng.random_range(0..bytes.len()));
+                match rng.random_range(0..4) {
+                    0 => bytes[a] = bytes[b],
+                    1 => drop(bytes.drain(a..(a + rng.random_range(1..30)).min(good.len() / 2).max(a))),
+                    2 => (0..rng.random_range(1..30)).for_each(|k| bytes.insert(a, good.as_bytes()[(b + k) % good.len()])),
+                    _ => bytes.swap(a, b),
+                }
+            }
+            let text = String::from_utf8(bytes).unwrap();
+            if let Accepted(_) = replay(&text) {
+                is_true(&text).unwrap();
+            }
+        }
     }
 
     /// `min(k, a + b) = min(k, min(k, a) + min(k, b))` for counts, and not for numbers below 0.

@@ -55,8 +55,6 @@ pub enum By {
     Node(usize),
     /// The step of this `repeat` needs it, in this round of splitting.
     Round(usize, usize),
-    /// Somebody proposed it.
-    Supplied,
 }
 
 /// A map for every wire of a [`Flat`], and for the wires inside of each `repeat`.
@@ -580,7 +578,7 @@ mod tests {
             };
             Expr::table(two, std::slice::from_ref(end), &(0..36).map(row).collect::<Vec<_>>())
         };
-        let all_gates = tree(leaves, &LABELS, &mut leaf, &mut gate).unwrap();
+        let all_gates = tree(leaves, false, &LABELS, &mut leaf, &mut gate).unwrap();
         let root = open.borrow_mut().pop().unwrap();
         let says = |x: usize| (0..12).map(|y| rat_int((y == root[x] * 6 + x) as i64)).collect();
         let last = Expr::table(all_gates.to(), &[bit("block"), wire("label", &LABELS).unwrap()], &(0..6).map(says).collect::<Vec<_>>()).unwrap();
@@ -636,7 +634,7 @@ mod tests {
                 let (a, b) = ([0, 1, g.random_range(0..2)], [0, 1, g.random_range(0..2)]);
                 Expr::table(two, std::slice::from_ref(end), &(0..9).map(|x| kinds[a[x / 3] & b[x % 3]].clone()).collect::<Vec<_>>())
             };
-            let part = tree(3, &labels, &mut leaf, &mut gate).unwrap();
+            let part = tree(3, false, &labels, &mut leaf, &mut gate).unwrap();
             let last = Expr::table(part.to(), &[bit("y")], &[0, 1, 1].map(|k: usize| (0..2).map(|y| rat_int((y == k) as i64)).collect::<Vec<_>>())).unwrap();
             let expr = Expr::then(vec![part, last]).unwrap();
             let (maps, _) = found(&expr, "y");
