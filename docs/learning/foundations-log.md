@@ -1,0 +1,4 @@
+# Empirical foundations development record
+
+- Base 21fd38a. Read the [brief](production-goal.md), architecture, examples and existing tests. The pre-change Rust interface already accepted utility tables but only exposed accuracy at the command line. View normalized weights, while split search, validation, evidence and reference decisions assumed equal rows. Time and group splitting each worked alone. Encoder retained source metadata even though describe rendered generated names.
+- Captured [old model](../../benchmarks/foundations/legacy.json) and predictions before changing the implementation. Built a separate clean release from the git archive and measured [three baseline trials](../../benchmarks/foundations/before.csv). Keep Python optional. Use native tree search and Information partitions throughout.
