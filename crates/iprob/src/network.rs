@@ -22,6 +22,9 @@
 //! assert!(learned.line > learned.error); // no straight line can do that
 //! ```
 
+mod training;
+pub use training::{Training, Checkpoint, Export, Recovered, Stop};
+
 use crate::linear::{solve, solve_decimals};
 use crate::{rat_f64, rat_float, rat_int, rat_one, rat_zero, Error, Rational, Regions, Result};
 use rand::{Rng, SeedableRng};
