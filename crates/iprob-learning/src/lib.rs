@@ -506,6 +506,22 @@ impl Model {
         self.check(row)?;
         Ok(self.at_depth(row, self.depth))
     }
+    /// Select a refitted prefix using external held-out losses indexed by depth.
+    /// Preserve that history in the ordinary archive, distinguishing validation
+    /// from a subsequent manual simplification. The caller owns score provenance.
+    pub fn selected_prefix(&self, losses: &[Q], tolerance: &Q) -> Result<Self> {
+        if losses.len() != self.depth + 1 || losses.iter().any(|q| q < &rat_zero()) {
+            return Err("expected a nonnegative held-out loss per retained depth".into());
+        }
+        let depth = representation::simplest(losses, tolerance)?;
+        let mut out = self.simplified(depth)?;
+        out.manual = Some(false);
+        out.selected_depth = Some(depth);
+        out.history = losses.to_vec();
+        out.tolerance = Some(tolerance.clone());
+        Ok(out)
+    }
+
     /// Reuse split prefixes and their pooled statistics without refitting.
     pub fn simplified(&self, depth: usize) -> Result<Self> {
         if depth > self.depth {

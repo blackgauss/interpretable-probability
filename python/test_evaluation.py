@@ -26,6 +26,9 @@ class TestEvaluation(unittest.TestCase):
             data, "y", weight="w", group="g", depth=3, folds=3, draws=100
         )
         self.assertEqual(e["selected"], 1)
+        self.assertFalse(m.summary_["model"]["manual"])
+        self.assertEqual(m.summary_["model"]["selected_depth"], 1)
+        self.assertTrue(m.simplified(0).summary_["model"]["manual"])
         self.assertEqual(e["test_selected_minus_original"]["delta"], "0")
         self.assertEqual(e["candidates"][1]["validation_loss"], "0")
         self.assertEqual(iprob.replay_evaluation(data, m, e), e)

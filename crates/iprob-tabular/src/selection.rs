@@ -241,7 +241,12 @@ pub fn evaluate(data: &Dataset, target: &str, o: &Options) -> Result<Selection> 
     let limit = &scores[rank[0]] + &tol;
     let winner = simplest(&scores, &tol)?;
     let incumbent = trial.fit(&dev)?;
-    let model = incumbent.simplified(winner)?;
+    let model = Fitted {
+        target: incumbent.target.clone(),
+        classes: incumbent.classes.clone(),
+        encoder: incumbent.encoder.clone(),
+        model: incumbent.model.selected_prefix(&scores, &tol)?,
+    };
     let test = trial.rows(&split.test)?;
     let p = Population::new(&test, weight)?;
     let ids: Vec<_> = p.ids.iter().map(|&i| split.test[i]).collect();
