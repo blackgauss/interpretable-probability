@@ -5,6 +5,7 @@
 //! See README.md for the selection protocol, disclosure and limitations.
 
 pub mod evaluation;
+pub mod representation;
 use iprob::{rat_zero, Arrow, Information, Rational as Q, Space};
 use iprob_train::{
     models::decision_tree::DecisionTree, parse_rational, rat_usize as r, rationals_value as qs,
