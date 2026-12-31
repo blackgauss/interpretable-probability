@@ -1,0 +1,120 @@
+{
+  "format": "learning_partitions/1",
+  "frozen": false,
+  "about": "A draft. Until `frozen` is true, `run` and every seed under `confirm` are refused. The program holds this file, so a change needs a new build. What still has to be decided is under `open`, and that list has to be empty before the freeze.",
+  "pilot": {
+    "cloud": { "shapes": ["arms1", "arms2", "arms3", "arms4", "disk"], "sizes": [500], "seeds": { "from": 900, "count": 2 } },
+    "observed": { "shapes": ["pairs"], "sizes": [4, 5], "seeds": { "from": 900, "count": 2 } },
+    "cost": { "shapes": ["pair", "groups", "repeated", "sparse", "observed", "chain", "same-support"], "sizes": [6, 8], "seeds": { "from": 900, "count": 2 } }
+  },
+  "train": {
+    "cloud": { "shapes": ["arms2", "arms3"], "sizes": [500], "seeds": { "from": 1000, "count": 5 } }
+  },
+  "confirm": {
+    "cloud": {
+      "shapes": ["arms1", "arms2", "arms3", "arms4", "arms5", "arms2-noisy", "arms3-noisy", "arms2-gap", "arms3-gap", "rings", "rings3", "moons", "disk"],
+      "sizes": [250, 500],
+      "seeds": { "from": 600, "count": 10 }
+    },
+    "observed": { "shapes": ["pairs"], "sizes": [6, 7], "seeds": { "from": 700, "count": 5 } },
+    "cost": { "shapes": ["pair", "groups", "repeated", "sparse", "observed", "chain", "same-support"], "sizes": [7, 8, 9], "seeds": { "from": 800, "count": 5 } }
+  },
+  "limits": { "seconds": 60, "memory_kib": 524288, "threads": 1 },
+  "samples": 7,
+  "calls": 100,
+  "search": {
+    "fragments": 40,
+    "budget": { "partitions": 25000, "steps": 100000000, "bytes": 67108864 },
+    "histories": 128,
+    "noise": 0.8
+  },
+  "ways": {
+    "demo": ["generated", "filtered"],
+    "cloud": [
+      "greedy", "two groups", "polar alone",
+      "relations on histories", "count on histories", "held out on histories", "likelihood on histories", "least loss on histories", "learned on histories", "learned without count on histories",
+      "count on coarsenings", "held out on coarsenings", "likelihood on coarsenings", "learned on coarsenings", "learned without count on coarsenings",
+      "learned on prefixes",
+      "learned on histories, with polar", "learned on coarsenings, with polar"
+    ],
+    "observed": ["library", "enumerated"],
+    "cost": ["arrow", "listed", "indexed", "kept", "compiler", "grouped", "grouped, indexed", "grouped, compiler"],
+    "cost/sparse": ["listed", "indexed", "generated", "generated, indexed"]
+  },
+  "counts": ["proposed", "unique", "scored", "retained", "histories", "joins_undone", "groups", "true_groups", "answers", "multiplications", "additions", "longest_bits", "output"],
+  "metrics": ["ari", "ari_gain_of_undone", "best_ari", "regret", "count_error", "split_disk", "expected_loss", "loss"],
+  "times": ["prepare", "plan", "one", "hundred", "prove", "check", "proofs"],
+  "reading": [
+    "A cloud is one unit. All pairs of points of one cloud are on the same side of every split.",
+    "`best_ari` is the best candidate of the pool by the truth, and is no method. `regret` is `best_ari` minus `ari`.",
+    "`two groups` goes on with the greedy joins until two groups are left. `count` sees the number of groups and nothing else.",
+    "`score on histories` and `score on coarsenings` have the same score and another pool. Two scores on one pool have the same candidates, given by their sum.",
+    "`held out` compares what the relations say about hidden points and is a score, `likelihood` is a model with a prior, and `least loss` takes the partition with the least expected disagreement under the same posterior. `with polar` also asks the expert on polar gaps, and `polar alone` asks nothing else.", "An error of the count is the number of groups minus the true one, with its sign.",
+    "Ties go to the first partition by its block numbers. The order in which candidates were found does not matter.",
+    "A case of `cost` has all partitions of that many points as hypotheses: 877 for 7, 4,140 for 8 and 21,147 for 9. `sparse` has about a third of them. `chain` has 128, 256 and 512 states, which are two labels for each point.",
+    "100 uses of `pair`, `groups` and `observed` ask the same thing again. `repeated` has 43 questions about four points, `chain` 100 starts and `sparse` 100 partitions that have to stay whole, and these take turns.",
+    "The law, the step and the block numbers are given to all ways and are in no time. In `counts`, `retained` is the number of states after blocks were made, or of partitions that were allowed.",
+    "In `cost`, `multiplications` and `additions` are for the first use. They are not known for `arrow`."
+  ],
+  "criteria": {
+    "rules": [
+      "Correctness: all ways of a case that have an answer have the same one, every proof that is checked is accepted, and no case is missing. What was refused or stopped is unknown, and then the gate is not passed. That wrong certificates are refused is shown by `check` and not by a run.",
+      "Learning: a cloud is one unit. The gain is the difference in ARI on the same cloud, averaged over shapes and sizes with equal weight. Clouds with one true group are not in it. The interval has 95% of the means if clouds are drawn again within each shape and size.",
+      "One way is better than another if the gain is at least `least_gain` and the interval is above 0. If the interval has 0 and also a gain of `matters`, the comparison is blind: it could not have told the two apart.",
+      "The learned score passes if it is better than every rival, on all clouds, on numbers of groups that were not in training, and on shapes that were not, and if it splits at most `split_at_most` of the clouds with one group.",
+      "Revision passes if the learned score on histories is better than the same score on coarsenings, with the budget of `search` for both. It is blind if too few clouds have a better candidate among the histories.",
+      "If a cloud has no result in one of two ways, that comparison is unknown and does not pass.",
+      "Cost: a total is getting ready and then 1 or 100 uses, in each of the seven rounds. One seed is faster if the median total is at most `faster_if_at_most` of the other and it is faster in at least `rounds_won_at_least` rounds.",
+      "A regime is one shape and one size. A way wins a regime only if it is faster than every rival in every seed. `rule` has writing and checking all proofs in its total, and its rivals have none, as they need none.",
+      "A rival that was stopped after 5 s counts as if it had ended then. A rival without any time is named and is not counted as beaten, and `indexed` has to be there.",
+      "If the blocks were refused, the regime is no win, whatever the time was.",
+      "Placement: each part is decided by its own gates."
+    ],
+    "learning": {
+      "least_gain": 0.02,
+      "matters": 0.05,
+      "draws": 4000,
+      "groups_in_training": [2, 3],
+      "split_at_most": 0.1,
+      "split_blind_above": 0.2,
+      "gates": {
+        "learned": { "new": "learned on coarsenings", "rivals": ["greedy", "two groups", "count on coarsenings"], "parts": ["all", "other numbers of groups", "other shapes"], "one_group": true },
+        "without count": { "new": "learned without count on coarsenings", "rivals": ["greedy", "two groups", "count on coarsenings"], "parts": ["all", "other numbers of groups", "other shapes"], "one_group": true },
+        "likelihood": { "new": "likelihood on coarsenings", "rivals": ["greedy", "two groups"], "parts": ["all"], "one_group": true },
+        "revision": { "new": "learned on histories", "rivals": ["learned on coarsenings"], "parts": ["all"], "could_help_at_least": 20 }
+      }
+    },
+    "cost": {
+      "faster_if_at_most": "9/10",
+      "rounds_won_at_least": 6,
+      "stopped_after_ns": 5000000000,
+      "uses": [1, 100],
+      "gates": {
+        "fewer states": { "new": "grouped, indexed", "rivals": ["arrow", "listed", "indexed", "kept"], "must_have": "indexed", "with_proofs": false },
+        "fewer states, by arrows": { "new": "grouped", "rivals": ["arrow", "listed", "indexed", "kept"], "must_have": "indexed", "with_proofs": false },
+        "fewer states, by the compiler": { "new": "grouped, compiler", "rivals": ["arrow", "listed", "indexed", "kept", "compiler", "grouped", "grouped, indexed"], "must_have": "indexed", "with_proofs": false },
+        "rule": { "new": "grouped, compiler", "rivals": ["arrow", "listed", "indexed", "kept", "grouped", "grouped, indexed"], "must_have": "indexed", "with_proofs": true },
+        "generate": { "new": "generated", "rivals": ["listed", "indexed"], "must_have": "indexed", "with_proofs": false },
+        "generate, by numbers": { "new": "generated, indexed", "rivals": ["listed", "indexed", "generated"], "must_have": "indexed", "with_proofs": false }
+      }
+    },
+    "placement": [
+      { "what": "law on partitions, quotients, listing coarsenings, decisions", "where": "a small module beside `iprob` and `iprob_symmetry`", "needs": ["correctness"], "also": "two callers for each function, and the deletion test" },
+      { "what": "blocks of states with equal answers, checked by `factor` and `lump`", "where": "the same module", "needs": ["correctness", "fewer states"], "also": "a caller besides the compiler experiment" },
+      { "what": "generating coarsenings and looking them up, instead of filtering", "where": "the same module", "needs": ["correctness", "generate, by numbers"] },
+      { "what": "a rule for fewer states", "where": "the planner and `verify.rs`", "needs": ["correctness", "rule"], "also": "a premise that names the map, and a checker for it: the format of proofs cannot say it now" },
+      { "what": "the learned score of whole partitions", "where": "a policy of the client", "needs": ["correctness", "learned"] },
+      { "what": "the learned score without count and size", "where": "a policy of the client", "needs": ["correctness", "without count"] },
+      { "what": "stopping by a likelihood", "where": "a policy of the client", "needs": ["correctness", "likelihood"] },
+      { "what": "competing histories", "where": "the search", "needs": ["correctness", "revision"] }
+    ]
+  },
+  "open": [
+    "how many clouds are needed, from the spread between pilot clouds: `summarize.py` on a pilot says it for each comparison",
+    "which numbers of arms are in training and which are not, and a second training set with two arms only as in the pilot",
+    "the prior, the likelihood and the relations that are held out for `likelihood`",
+    "whether `least_gain`, `matters` and `could_help_at_least` can be seen with these clouds; if not, the gate has to be called blind before the run",
+    "how long a run may take: a cloud took about 100 s in 12 ways, most of it for learning again in each process, so 260 clouds in 18 ways are about 10 hours",
+    "whether the shapes have clouds where greedy joins wrongly: no pool of the first pilot had one, and then `revision` cannot pass"
+  ]
+}
