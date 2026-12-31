@@ -1,0 +1,17 @@
+[package]
+name = "iprob-data"
+description = "Finite empirical observations and replayable training schemas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+iprob = { path = "../iprob" }
+serde.workspace = true
+csv = "1.3"
+rand.workspace = true
+rand_chacha.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
