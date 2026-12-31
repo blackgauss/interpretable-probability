@@ -448,18 +448,33 @@ impl Model {
             manual: Some(false),
         };
         if let Some((v, l, vw)) = validation {
-            for d in 0..=config.max_depth {
-                let loss = evaluation::score_by(task, l, vw, |i| m.at_depth(&v[i], d))?;
-                m.history.push(loss);
-            }
-            let limit = m.history.iter().min().unwrap() + config.tolerance;
-            m.depth = m.history.iter().position(|q| q <= &limit).unwrap();
+            m.history = m.score_prefixes(v, l, vw)?;
+            m.depth = representation::simplest(&m.history, &config.tolerance)?;
             m.selected_depth = Some(m.depth);
         }
         for tree in &mut m.trees {
             tree.prune(m.depth, &mut 0)
         }
         Ok(m)
+    }
+    /// Evaluate all retained prefixes on one encoding, without cloning or pruning.
+    pub fn prefix_losses(
+        &self,
+        rows: &Rows,
+        labels: &[Q],
+        weights: Option<&[Q]>,
+    ) -> Result<Vec<Q>> {
+        check_data(rows, labels, weights, self.task, self.names.len())?;
+        self.score_prefixes(rows, labels, weights)
+    }
+    fn score_prefixes(&self, rows: &Rows, labels: &[Q], weights: Option<&[Q]>) -> Result<Vec<Q>> {
+        (0..=self.depth)
+            .map(|depth| {
+                evaluation::score_by(self.task, labels, weights, |i| {
+                    self.at_depth(&rows[i], depth)
+                })
+            })
+            .collect()
     }
     fn at_depth(&self, row: &[Q], depth: usize) -> Vec<Q> {
         // A one-component mixture is already normalized.

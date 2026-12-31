@@ -153,3 +153,68 @@ pub fn resample(
         "percentiles":[samples[(draws-1)/40].to_string(),samples[(draws-1)*39/40].to_string()],"unit":"resampled groups, fixed predictions"}),
     )
 }
+
+/// Compare observations under one law per row. Always include the constant.
+/// Break exact gain ties by group count then input order. This computes
+/// decision value under supplied laws, not expected performance on fresh data.
+pub fn decide(
+    population: &Space,
+    candidates: &[(&str, &Information<'_>)],
+    laws: &[Vec<Q>],
+    weights: Option<&[Q]>,
+    utility: &[Vec<Q>],
+    max_cells: usize,
+) -> Result<Value> {
+    let cost = population
+        .size()
+        .saturating_mul(candidates.len().saturating_add(1))
+        .saturating_mul(utility.len())
+        .saturating_mul(utility.first().map_or(0, Vec::len));
+    if cost > max_cells {
+        return Err("decision comparison exceeds cell budget".into());
+    }
+    let base = Information::nothing(population);
+    let mut names = std::collections::BTreeSet::new();
+    let mut observations = vec![];
+    let mut evidence = vec![];
+    let mut ranking = vec![];
+    for (i, (name, p)) in std::iter::once(("constant", &base))
+        .chain(candidates.iter().copied())
+        .enumerate()
+    {
+        if name.is_empty() || !names.insert(name) {
+            return Err("need distinct nonempty candidate names, constant is reserved".into());
+        }
+        if p.space() != population {
+            return Err("decision population mismatch".into());
+        }
+        let decision = super::evaluation::evaluate(p, laws, weights, utility)?;
+        ranking.push((std::cmp::Reverse(decision.gain.clone()), p.groups(), i));
+        observations.push((name, p));
+        evidence.push(json!({"name":name,"groups":p.groups(),"decision":decision.explanation()}));
+    }
+    ranking.sort_unstable();
+    let (_, _, best) = ranking[0];
+    for (row, (_, p)) in evidence.iter_mut().zip(&observations) {
+        row["vs_selected"] = compare(p.group(), observations[best].1.group(), weights)?;
+    }
+    Ok(
+        json!({"selected":observations[best].0,"runner_up":ranking.get(1).map(|r|observations[r.2].0),
+        "units":"expected utility under supplied laws","direction":"maximize","candidates":evidence,
+        "utility":utility.iter().map(|u|super::qs(u)).collect::<Vec<_>>(),
+        "reason":"Maximum exact expected gain, then fewest groups, then input order"}),
+    )
+}
+
+/// Choose the first acceptable loss in increasing complexity order.
+/// The tolerance is absolute and in the units of the supplied losses.
+pub fn simplest(losses: &[Q], tolerance: &Q) -> Result<usize> {
+    if tolerance < &r(0) {
+        return Err("tolerance must be nonnegative".into());
+    }
+    let limit = losses.iter().min().ok_or("need at least one candidate")? + tolerance;
+    Ok(losses
+        .iter()
+        .position(|v| v <= &limit)
+        .expect("minimum within tolerance"))
+}

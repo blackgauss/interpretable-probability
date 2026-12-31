@@ -65,10 +65,29 @@ fn utility_table(path: &str, classes: &[String]) -> Result<UtilityTable> {
         .collect::<Result<Vec<_>>>()?;
     Ok((actions, matrix))
 }
-const HELP:&str="iprob-tabular fit TRAIN.csv TARGET MODEL.json [--weight COLUMN] [--validation VAL.csv] [--validation-weight COLUMN] [--regression] [--depth N] [--trees N] [--min-leaf N] [--prior N] [--max-cells N] [--tolerance DECIMAL] [--seed N]\niprob-tabular predict MODEL.json DATA.csv [--exact] [--strict] [--diagnostics]\niprob-tabular explain MODEL.json DATA.csv ROW_INDEX\niprob-tabular describe MODEL.json DATA.csv ROW_INDEX\niprob-tabular inspect MODEL.json\niprob-tabular event MODEL.json DATA.csv ROW_INDEX CLASS\niprob-tabular simplify MODEL.json DEPTH OUTPUT.json\niprob-tabular value MODEL.json REFERENCE.csv FIELD [--weight COLUMN] [--utility FILE.json] [--details]\niprob-tabular loss MODEL.json DATA.csv [--weight COLUMN]\niprob-tabular split-report DATA.csv counts|shares|boundaries FIRST SECOND [--group FIELD] [--time FIELD] [--weight COLUMN] [--seed N]\niprob-tabular split DATA.csv group|time|shuffle FIELD TRAIN_BLOCKS VALIDATION_BLOCKS SEED";
+const HELP:&str="iprob-tabular evaluate TABLE TARGET OPTIONS.json MODEL.json\niprob-tabular replay-evaluation TABLE REPORT.json MODEL.json\niprob-tabular fit TRAIN.csv TARGET MODEL.json [--weight COLUMN] [--validation VAL.csv] [--validation-weight COLUMN] [--regression] [--depth N] [--trees N] [--min-leaf N] [--prior N] [--max-cells N] [--tolerance DECIMAL] [--seed N]\niprob-tabular predict MODEL.json DATA.csv [--exact] [--strict] [--diagnostics]\niprob-tabular explain MODEL.json DATA.csv ROW_INDEX\niprob-tabular describe MODEL.json DATA.csv ROW_INDEX\niprob-tabular inspect MODEL.json\niprob-tabular event MODEL.json DATA.csv ROW_INDEX CLASS\niprob-tabular simplify MODEL.json DEPTH OUTPUT.json\niprob-tabular value MODEL.json REFERENCE.csv FIELD [--weight COLUMN] [--utility FILE.json] [--details]\niprob-tabular loss MODEL.json DATA.csv [--weight COLUMN]\niprob-tabular split-report DATA.csv counts|shares|boundaries FIRST SECOND [--group FIELD] [--time FIELD] [--weight COLUMN] [--seed N]\niprob-tabular split DATA.csv group|time|shuffle FIELD TRAIN_BLOCKS VALIDATION_BLOCKS SEED";
 fn run(args: &[String]) -> Result<Value> {
     let a: Vec<_> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
+        ["evaluate", file, target, config, model] => {
+            let options = serde_json::from_slice(&fs::read(config).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let result = iprob_tabular::selection::evaluate(&csv(file)?, target, &options)?;
+            save(&result.model, model)?;
+            Ok(result.report)
+        }
+        ["replay-evaluation", file, report, model] => {
+            let v: Value = serde_json::from_slice(&fs::read(report).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let target = v["question"].as_str().ok_or("missing question")?;
+            let options = serde_json::from_value(v["config"].clone()).map_err(|e| e.to_string())?;
+            let original = read(model)?;
+            let result = iprob_tabular::selection::evaluate(&csv(file)?, target, &options)?;
+            if result.report != v || result.model.to_value() != original.to_value() {
+                return Err("evaluation or fitted model disagrees with replay".into());
+            }
+            Ok(result.report)
+        }
         ["split-report", file, kind, first, second, flags @ ..] => {
             use iprob_data::SplitSize;
             let size = match *kind {

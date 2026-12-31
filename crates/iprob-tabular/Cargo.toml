@@ -12,3 +12,4 @@ iprob-data = { path = "../iprob-data" }
 iprob-learning = { path = "../iprob-learning" }
 iprob-train = { path = "../iprob-train" }
 serde_json.workspace = true
+serde.workspace = true

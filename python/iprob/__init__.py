@@ -323,6 +323,12 @@ class Clustering:
     def status(self):
         return self._result["status"]
 
+    def evaluation(self):
+        """Original validation evidence. Later manual choices are separate."""
+        from copy import deepcopy
+
+        return deepcopy(self._result.get("evaluation"))
+
     def assignments(self):
         return self._result["assignments"].copy()
 
@@ -399,7 +405,19 @@ class Clustering:
             stream.write(self._bytes)
 
 
-def cluster(data, *, weight=None, k=16, scales=8, max_checks=80_000_000, ridge=True):
+def cluster(
+    data,
+    *,
+    weight=None,
+    k=16,
+    scales=8,
+    max_checks=80_000_000,
+    ridge=True,
+    evaluate=None,
+    folds=None,
+    raw=False,
+    budget=None,
+):
     """Discover partitions of numeric columns in their supplied units."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -420,6 +438,18 @@ def cluster(data, *, weight=None, k=16, scales=8, max_checks=80_000_000, ridge=T
             args.extend(["--weight", weight])
         if not ridge:
             args.append("--no-ridge")
+        if evaluate is not None:
+            args.extend(["--evaluate", evaluate])
+            if folds is not None:
+                path = root / "folds.json"
+                path.write_text(json.dumps(folds))
+                args.extend(["--folds", path])
+            if raw:
+                args.append("--raw")
+            if budget is not None:
+                args.extend(["--budget", budget])
+        elif raw or folds is not None or budget is not None:
+            raise ValueError("supply evaluate to set evaluation options")
         result = _call(*args, program="clustering")
         return Clustering(model.read_bytes(), result)
 
@@ -429,3 +459,35 @@ def load_cluster(path):
     record = Path(path).read_bytes()
     result = _call("inspect", path, program="clustering")
     return Clustering(record, result)
+
+
+def evaluate_representations(data, target, **options):
+    """Return the refitted tree and its native validation and test evidence."""
+    for name in ["tolerance"]:
+        if name in options:
+            options[name] = str(options[name])
+    if options.get("boundaries") is not None:
+        options["boundaries"] = list(map(str, options["boundaries"]))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        config = root / "options.json"
+        config.write_text(json.dumps(options, allow_nan=False))
+        model = root / "tree.json"
+        report = _call(
+            "evaluate", _table(root / "data.csv", data), target, config, model
+        )
+        return load(model), report
+
+
+def replay_evaluation(data, model, report):
+    """Refit on the supplied original table and reject any evidence mismatch."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        model.save(root / "model")
+        (root / "report").write_text(json.dumps(report, allow_nan=False))
+        return _call(
+            "replay-evaluation",
+            _table(root / "data.csv", data),
+            root / "report",
+            root / "model",
+        )

@@ -142,6 +142,7 @@ dependencies = [
  "iprob-data",
  "iprob-learning",
  "iprob-train",
+ "serde",
  "serde_json",
 ]
 

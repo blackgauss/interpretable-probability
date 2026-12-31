@@ -1,4 +1,5 @@
 //! A fitted row encoder and an exact empirical predictor.
+pub mod selection;
 use iprob::Rational;
 use iprob_data::{number, Dataset, Encoder};
 pub use iprob_learning::{Config, Model, Task};

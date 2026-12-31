@@ -82,3 +82,70 @@ fn paired_units_and_guards() {
     assert_eq!(b["percentiles"], serde_json::json!(["1/2", "3"]));
     assert!(resample(&[q(0)], &[q(1)], &[1], None, 10, 1).is_err());
 }
+
+#[test]
+fn a_question_can_reverse_the_preferred_observation() {
+    use iprob::{Information, Space};
+    let s = Space::numbered("case", 3).unwrap();
+    let x = Information::by(&s, |i| i == 2);
+    let y = Information::by(&s, |i| i == 0);
+    let v = [("x", &x), ("y", &y), ("same-x", &x)];
+    let laws: Vec<_> = [1, 2, 5]
+        .iter()
+        .map(|&a| vec![q(6 - a) / q(6), q(a) / q(6)])
+        .collect();
+    let run = |u, cap| {
+        decide(
+            &s,
+            &v,
+            &laws,
+            None,
+            &[vec![q(1), q(0)], vec![q(0), q(u)]],
+            cap,
+        )
+    };
+    let a = run(1, 48).unwrap();
+    assert_eq!(a["selected"], "x");
+    assert_eq!(
+        a["candidates"][2]["vs_selected"]["relation"],
+        "incomparable"
+    );
+    assert_eq!(run(3, 48).unwrap()["selected"], "y");
+    assert_eq!(run(0, 48).unwrap()["selected"], "constant");
+    assert!(run(1, 47).is_err());
+    assert!(simplest(&[], &q(0)).is_err());
+    assert!(simplest(&[q(1)], &q(-1)).is_err());
+}
+
+#[test]
+fn prefix_route_matches_separately_pruned_predictors() {
+    use iprob_learning::{evaluation::score, Config, Model, Task};
+    let x: Vec<_> = (0..33).map(|i| vec![q(i), q(i % 3)]).collect();
+    let y: Vec<_> = (0..33).map(|i| q((i / 4) % 3)).collect();
+    let w: Vec<_> = (0..33).map(|i| q(i) / q(3)).collect();
+    for task in [Task::Classification(3), Task::Regression] {
+        let m = Model::fit(
+            vec!["x".into(), "z".into()],
+            &x,
+            &y,
+            None,
+            task,
+            Config {
+                trees: 2,
+                prior_weight: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (d, v) in m
+            .prefix_losses(&x, &y, Some(&w))
+            .unwrap()
+            .into_iter()
+            .enumerate()
+        {
+            let small = m.simplified(d).unwrap();
+            let predictions: Vec<_> = x.iter().map(|row| small.predict(row).unwrap()).collect();
+            assert_eq!(v, score(task, &predictions, &y, Some(&w)).unwrap());
+        }
+    }
+}
