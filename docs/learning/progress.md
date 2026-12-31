@@ -1,6 +1,6 @@
 # Empirical learning development log
 
-Started from 891791a on codex/empirical-learning. All work stays separate from main.
+Started from 891791a.
 
 ## Audit and baseline
 

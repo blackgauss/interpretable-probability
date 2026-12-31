@@ -1,6 +1,6 @@
 # Audit and frozen protocol
 
-Base 99a3a0f304d052986c3f50c112cbe564355bcfd4 from /home/erik.imathiujones/git-projects/interpretable-probability, worktree codex/representation-evaluation. Read the [brief](../learning/representation-evaluation-goal.md), [learning design](../learning/architecture.md), [clustering design](../cluster/architecture.md), [compiler audit](../../crates/iprob/examples/compile_representations/REVIEW.md) and [prior validation](../cluster/validation.md). Prior pilot scripts used a full-cloud candidate list and global scaling on six shapes. Separate their reproduction from induction.
+Base 99a3a0f304d052986c3f50c112cbe564355bcfd4. Read the [brief](../learning/representation-evaluation-goal.md), [learning design](../learning/architecture.md), [clustering design](../cluster/architecture.md), [compiler audit](../../crates/iprob/examples/compile_representations/REVIEW.md) and [prior validation](../cluster/validation.md). Prior pilot scripts used a full-cloud candidate list and global scaling on six shapes. Separate their reproduction from induction.
 
 | Capability and existing symbol | Gap, owner and check |
 |---|---|

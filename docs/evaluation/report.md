@@ -58,7 +58,7 @@ Keep sparse comparison, exact decision evaluation, split accounting, validation 
 
 ## Verification record
 
-Local branch `codex/representation-evaluation` starts at `99a3a0f304d052986c3f50c112cbe564355bcfd4`. Use `git log --oneline 99a3a0f..HEAD` for the audit through this report. No merge or push.
+The work starts at `99a3a0f304d052986c3f50c112cbe564355bcfd4`. Use `git log --oneline 99a3a0f..HEAD` for the audit through this report.
 
 - Clean target with `cargo test --workspace --lib --tests` (367 passed), `cargo test --workspace --doc` (38 passed) and `cargo test -p iprob --example compile_representations` (114 passed). Each run had one existing ignore, the machine-specific throughput check or a documentation example.
 - `cargo test --release -p iprob-tabular -p iprob-learning -p iprob-clustering --all-targets` passed 44 tests. Formatting and strict no-dependency Clippy passed for those three packages. The separate compiler example lint run allowed an existing while-condition lint in iprob's learner. An intermediate build during the prefix refactor failed to find the new method. The final clean build passed.

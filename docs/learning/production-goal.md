@@ -6,7 +6,7 @@ A practitioner tried 21fd38a on a few thousand rows with an 8% positive class, r
 
 ## Working agreement
 
-- Start from the current committed checkout in an independent worktree on a fresh codex/ branch. If this brief is untracked, read it from the original checkout first. Leave other work and untracked files intact. Commit coherent milestones locally. Do not merge, push or publish.
+- Start from the current committed checkout in an independent worktree on a fresh branch. If this brief is untracked, read it from the original checkout first. Leave other work and untracked files intact. Commit coherent milestones locally. Do not merge, push or publish.
 - Read repository guidance, docs/learning, relevant tests and benchmarks. Audit newer work before coding. Record the base commit, existing capabilities, gaps and baseline timings. Maintain a short progress log with decisions, rejected approaches and evidence. You may delegate independent implementation and review with clear file ownership.
 - Preserve the distinction between mathematical primitives, execution strategies, reusable learning algorithms and application adapters. Reuse existing implementations. Document any genuinely missing primitive with a minimal example and justify why composition fails before introducing one. Prefer no new foundational primitives.
 - Native Rust owns semantics and execution. Keep Python optional and thin, with no Python runtime dependency in Rust. Maintain existing calls, CLI defaults, exact outputs and loading of old models. Capture a pre-change model and regression fixtures before edits. Version changed formats and reject malformed inputs.
