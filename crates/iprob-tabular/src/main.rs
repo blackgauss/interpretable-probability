@@ -17,10 +17,29 @@ fn read(file: &str) -> Result<Fitted> {
         .map_err(|e| e.to_string())?;
     Fitted::from_value(&v)
 }
-const HELP:&str="iprob-tabular fit TRAIN.csv TARGET MODEL.json [--validation VAL.csv] [--regression] [--depth N] [--trees N] [--min-leaf N] [--prior N] [--tolerance DECIMAL] [--seed N]\niprob-tabular predict MODEL.json DATA.csv [--exact]\niprob-tabular explain MODEL.json DATA.csv ROW_INDEX\niprob-tabular inspect MODEL.json\niprob-tabular event MODEL.json DATA.csv ROW_INDEX CLASS\niprob-tabular simplify MODEL.json DEPTH OUTPUT.json\niprob-tabular value MODEL.json REFERENCE.csv FIELD";
+const HELP:&str="iprob-tabular fit TRAIN.csv TARGET MODEL.json [--validation VAL.csv] [--regression] [--depth N] [--trees N] [--min-leaf N] [--prior N] [--tolerance DECIMAL] [--seed N]\niprob-tabular predict MODEL.json DATA.csv [--exact]\niprob-tabular explain MODEL.json DATA.csv ROW_INDEX\niprob-tabular describe MODEL.json DATA.csv ROW_INDEX\niprob-tabular inspect MODEL.json\niprob-tabular event MODEL.json DATA.csv ROW_INDEX CLASS\niprob-tabular simplify MODEL.json DEPTH OUTPUT.json\niprob-tabular value MODEL.json REFERENCE.csv FIELD\niprob-tabular split DATA.csv group|time|shuffle FIELD TRAIN_BLOCKS VALIDATION_BLOCKS SEED";
 fn run(args: &[String]) -> Result<Value> {
     let a: Vec<_> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
+        ["split", file, kind, field, train, val, seed] => {
+            use iprob_data::Order;
+            let seed = seed.parse().map_err(|_| "invalid seed")?;
+            let order = match *kind {
+                "group" => Order::Group {
+                    column: field,
+                    seed,
+                },
+                "time" => Order::Time(field),
+                "shuffle" => Order::Shuffle(seed),
+                _ => return Err("split mode must be group, time or shuffle".into()),
+            };
+            let s = csv(file)?.split(
+                order,
+                train.parse().map_err(|_| "invalid training size")?,
+                val.parse().map_err(|_| "invalid validation size")?,
+            )?;
+            Ok(json!({"train":s.train,"validation":s.validation,"test":s.test}))
+        }
         ["fit", train, target, path, flags @ ..] => {
             let mut cfg = Config::default();
             let mut validation = None;
@@ -65,6 +84,9 @@ fn run(args: &[String]) -> Result<Value> {
         ["event", path, data, i, label] => {
             read(path)?.event_program(&csv(data)?, i.parse().map_err(|_| "invalid row")?, label)
         }
+        ["describe", path, data, i] => Ok(Value::String(
+            read(path)?.describe(&csv(data)?, i.parse().map_err(|_| "invalid row")?)?,
+        )),
         ["inspect", path] => Ok(read(path)?.summary()),
         ["predict", path, data, opts @ ..] if opts.is_empty() || opts == ["--exact"] => {
             let m = read(path)?;
@@ -93,6 +115,7 @@ fn run(args: &[String]) -> Result<Value> {
 }
 fn main() {
     match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        Ok(Value::String(text)) => println!("{text}"),
         Ok(v) => println!("{v}"),
         Err(e) => {
             eprintln!("{e}");

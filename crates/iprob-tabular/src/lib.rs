@@ -240,3 +240,80 @@ impl Fitted {
         })
     }
 }
+
+impl Fitted {
+    /// A readable rendering of the exact comparisons and aggregate evidence.
+    /// Use explain for row membership and unrounded machine-readable fields.
+    pub fn describe(&self, data: &Dataset, row: usize) -> Result<String> {
+        let evidence = &self.explain(data, row)?["evidence"];
+        let show = |q: &Value| {
+            q.as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut output = vec![if self.classes.is_empty() {
+            format!(
+                "Estimated mean of {:?} is {}.",
+                self.target,
+                show(&evidence["prediction"])
+            )
+        } else {
+            format!(
+                "Estimated probabilities of {:?} in order {:?} are {}.",
+                self.target,
+                self.classes,
+                show(&evidence["prediction"])
+            )
+        }];
+        for (j, c) in evidence["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let path = c["path"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|step| {
+                    format!(
+                        "{} (observed {}) {} {}",
+                        step["feature"],
+                        step["value"].as_str().unwrap(),
+                        step["operator"].as_str().unwrap(),
+                        step["threshold"].as_str().unwrap()
+                    )
+                })
+                .collect::<Vec<_>>();
+            let rule = if path.is_empty() {
+                "all rows".into()
+            } else {
+                path.join(" and ")
+            };
+            output.push(format!(
+                "Tree {} kept {} rows and excluded {} using {}. Target totals [{}] give [{}].",
+                j + 1,
+                c["n"],
+                c["excluded"],
+                rule,
+                show(&c["sum"]),
+                show(&c["prediction"])
+            ));
+        }
+        if evidence["prior_weight"] != 0 {
+            output.push(format!(
+                "Each group adds {} pseudo-observations at the training mean [{}].",
+                evidence["prior_weight"],
+                show(&evidence["prior"])
+            ));
+        }
+        output.push(format!(
+            "Each tree has weight {}. Groups may overlap.",
+            evidence["weight"].as_str().unwrap()
+        ));
+        Ok(output.join("\n"))
+    }
+}
