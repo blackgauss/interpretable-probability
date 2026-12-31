@@ -158,6 +158,13 @@ impl ModelClass {
     /// The class with one more variable, made from `causes`, which must be there
     /// already. It needs at least two values.
     pub fn with(&self, space: &Space, causes: &[&str]) -> Result<Self> {
+        let mut out = self.clone();
+        out.push(space, causes)?;
+        Ok(out)
+    }
+
+    /// Append as in [`ModelClass::with`] without repeatedly copying earlier tables.
+    pub fn push(&mut self, space: &Space, causes: &[&str]) -> Result<()> {
         if space.size() < 2 {
             return Err(Error::Malformed(format!("`{}` has one value, so it is not a variable", space.name())));
         }
@@ -171,8 +178,9 @@ impl ModelClass {
             return Err(Error::Malformed(format!("the table of `{}` would be too large", space.name())));
         }
         let even = Arrow::uniform(space)?.at(0).to_vec();
-        let same = self.same.iter().copied().chain([self.same.len()]).collect();
-        Ok(Self { shape: self.shape.with(space, causes, &vec![even; cases])?, same })
+        self.shape.push(space, causes, &vec![even; cases])?;
+        self.same.push(self.same.len());
+        Ok(())
     }
 
     /// The class with one more variable, made by the same arrow as the variable
@@ -267,10 +275,12 @@ impl ModelClass {
 
     /// The model with these rows for each variable.
     pub(crate) fn make(&self, rows: impl Fn(usize) -> Result<Vec<Vec<Rational>>>) -> Result<Diagram> {
-        self.causes().iter().enumerate().try_fold(Diagram::new(), |model, (at, (_, causes))| {
+        let mut model = Diagram::new();
+        for (at, (_, causes)) in self.causes().iter().enumerate() {
             let causes: Vec<&str> = causes.iter().map(String::as_str).collect();
-            model.with(&self.shape.variables[at].space, &causes, &rows(at)?)
-        })
+            model.push(&self.shape.variables[at].space, &causes, &rows(at)?)?;
+        }
+        Ok(model)
     }
 
     /// The likeliest model, given how often each variable had each value with each
@@ -342,6 +352,17 @@ impl ModelClass {
         self.learn_from(cases.iter().map(|case| (case, 1)), extra)
     }
 
+    /// Fit complete observations with positive integer multiplicities. Unlike a dense
+    /// [`Counts`], only supplied rows contribute to storage. Reject overflowing counts.
+    pub fn learn_weighted(&self, rows: &[Vec<usize>], weights: &[u64], extra: &Rational) -> Result<Diagram> {
+        if rows.is_empty() || rows.len() != weights.len() || weights.contains(&0)
+            || rows.iter().any(|row| row.len() != self.shape.variables.len())
+        {
+            return Err(Error::Malformed("expected complete rows and positive multiplicities".into()));
+        }
+        self.learn_from(rows.iter().zip(weights.iter().copied()), extra)
+    }
+
     /// [`ModelClass::learn`] from counts, which is faster if many cases are alike. They
     /// are draws from one population ([`Counts::drawn`]) of the variables of this class,
     /// in any order. Others that were counted with them are left out.
@@ -366,7 +387,8 @@ impl ModelClass {
             for (at, &value) in case.iter().enumerate() {
                 let v = &variables[at];
                 let row = v.causes.iter().fold(0, |k, &c| k * variables[c].space.size() + case[c]);
-                counts[self.same[at]][row * v.space.size() + value] += often;
+                let count = &mut counts[self.same[at]][row * v.space.size() + value];
+                *count = count.checked_add(often).ok_or_else(|| Error::Malformed("count exceeds u64".into()))?;
             }
         }
         let rows: Vec<Vec<Vec<Rational>>> = counts
