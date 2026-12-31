@@ -29,6 +29,7 @@
 //! The rest are the files of `compile_exactly` as they are. No new mathematical primitive was needed.
 
 mod bench;
+mod external;
 #[path = "fixtures.rs"]
 mod cases;
 mod compile;
@@ -90,6 +91,8 @@ fn main() -> Outcome<()> {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["demo"] => demo(),
         ["expression", file, word] => external_expression(file, word),
+        ["profile", file, word] => external::profile(file, word),
+        ["bound", file, proof] => external::bound(file, proof),
         ["check"] => check(),
         ["pilot", directory] => bench::run(Path::new(directory), true),
         ["run", directory] => bench::run(Path::new(directory), false),

@@ -1,0 +1,358 @@
+[
+  {
+    "candidates": [
+      {
+        "decision": {
+          "baseline": "47/66",
+          "brier_reduction": "0",
+          "gain": "0",
+          "groups": [
+            {
+              "group": 0,
+              "law": [
+                "19/66",
+                "47/66"
+              ],
+              "mass": "1",
+              "optimal_actions": [
+                1
+              ],
+              "value": "47/66"
+            }
+          ],
+          "laws_differ": false,
+          "optimal_actions": [
+            1
+          ],
+          "prior": [
+            "19/66",
+            "47/66"
+          ],
+          "value": "47/66"
+        },
+        "groups": 1,
+        "name": "constant",
+        "vs_selected": {
+          "disagreement": "85/242",
+          "groups": 1,
+          "joint_groups": 2,
+          "mass": "1",
+          "other_groups": 2,
+          "relation": "coarsening",
+          "rows": 12
+        }
+      },
+      {
+        "decision": {
+          "baseline": "47/66",
+          "brier_reduction": "272/5445",
+          "gain": "1/11",
+          "groups": [
+            {
+              "group": 0,
+              "law": [
+                "7/10",
+                "3/10"
+              ],
+              "mass": "5/22",
+              "optimal_actions": [
+                0
+              ],
+              "value": "7/10"
+            },
+            {
+              "group": 1,
+              "law": [
+                "1/6",
+                "5/6"
+              ],
+              "mass": "17/22",
+              "optimal_actions": [
+                1
+              ],
+              "value": "5/6"
+            }
+          ],
+          "laws_differ": true,
+          "optimal_actions": [
+            1
+          ],
+          "prior": [
+            "19/66",
+            "47/66"
+          ],
+          "value": "53/66"
+        },
+        "groups": 2,
+        "name": "cluster",
+        "vs_selected": {
+          "disagreement": "0",
+          "groups": 2,
+          "joint_groups": 2,
+          "mass": "1",
+          "other_groups": 2,
+          "relation": "equivalent",
+          "rows": 12
+        }
+      },
+      {
+        "decision": {
+          "baseline": "47/66",
+          "brier_reduction": "37/726",
+          "gain": "1/11",
+          "groups": [
+            {
+              "group": 0,
+              "law": [
+                "5/6",
+                "1/6"
+              ],
+              "mass": "1/22",
+              "optimal_actions": [
+                0
+              ],
+              "value": "5/6"
+            },
+            {
+              "group": 1,
+              "law": [
+                "2/3",
+                "1/3"
+              ],
+              "mass": "2/11",
+              "optimal_actions": [
+                0
+              ],
+              "value": "2/3"
+            },
+            {
+              "group": 2,
+              "law": [
+                "1/6",
+                "5/6"
+              ],
+              "mass": "17/22",
+              "optimal_actions": [
+                1
+              ],
+              "value": "5/6"
+            }
+          ],
+          "laws_differ": true,
+          "optimal_actions": [
+            1
+          ],
+          "prior": [
+            "19/66",
+            "47/66"
+          ],
+          "value": "53/66"
+        },
+        "groups": 3,
+        "name": "tree",
+        "vs_selected": {
+          "disagreement": "2/121",
+          "groups": 3,
+          "joint_groups": 3,
+          "mass": "1",
+          "other_groups": 2,
+          "relation": "refinement",
+          "rows": 12
+        }
+      }
+    ],
+    "direction": "maximize",
+    "reason": "Maximum exact expected gain, then fewest groups, then input order",
+    "runner_up": "tree",
+    "selected": "cluster",
+    "units": "expected utility under supplied laws",
+    "utility": [
+      [
+        "1",
+        "0"
+      ],
+      [
+        "0",
+        "1"
+      ]
+    ]
+  },
+  {
+    "candidates": [
+      {
+        "decision": {
+          "baseline": "47/22",
+          "brier_reduction": "0",
+          "gain": "0",
+          "groups": [
+            {
+              "group": 0,
+              "law": [
+                "19/66",
+                "47/66"
+              ],
+              "mass": "1",
+              "optimal_actions": [
+                1
+              ],
+              "value": "47/22"
+            }
+          ],
+          "laws_differ": false,
+          "optimal_actions": [
+            1
+          ],
+          "prior": [
+            "19/66",
+            "47/66"
+          ],
+          "value": "47/22"
+        },
+        "groups": 1,
+        "name": "constant",
+        "vs_selected": {
+          "disagreement": "89/242",
+          "groups": 1,
+          "joint_groups": 3,
+          "mass": "1",
+          "other_groups": 3,
+          "relation": "coarsening",
+          "rows": 12
+        }
+      },
+      {
+        "decision": {
+          "baseline": "47/22",
+          "brier_reduction": "272/5445",
+          "gain": "0",
+          "groups": [
+            {
+              "group": 0,
+              "law": [
+                "7/10",
+                "3/10"
+              ],
+              "mass": "5/22",
+              "optimal_actions": [
+                1
+              ],
+              "value": "9/10"
+            },
+            {
+              "group": 1,
+              "law": [
+                "1/6",
+                "5/6"
+              ],
+              "mass": "17/22",
+              "optimal_actions": [
+                1
+              ],
+              "value": "5/2"
+            }
+          ],
+          "laws_differ": true,
+          "optimal_actions": [
+            1
+          ],
+          "prior": [
+            "19/66",
+            "47/66"
+          ],
+          "value": "47/22"
+        },
+        "groups": 2,
+        "name": "cluster",
+        "vs_selected": {
+          "disagreement": "2/121",
+          "groups": 2,
+          "joint_groups": 3,
+          "mass": "1",
+          "other_groups": 3,
+          "relation": "coarsening",
+          "rows": 12
+        }
+      },
+      {
+        "decision": {
+          "baseline": "47/22",
+          "brier_reduction": "37/726",
+          "gain": "1/66",
+          "groups": [
+            {
+              "group": 0,
+              "law": [
+                "5/6",
+                "1/6"
+              ],
+              "mass": "1/22",
+              "optimal_actions": [
+                0
+              ],
+              "value": "5/6"
+            },
+            {
+              "group": 1,
+              "law": [
+                "2/3",
+                "1/3"
+              ],
+              "mass": "2/11",
+              "optimal_actions": [
+                1
+              ],
+              "value": "1"
+            },
+            {
+              "group": 2,
+              "law": [
+                "1/6",
+                "5/6"
+              ],
+              "mass": "17/22",
+              "optimal_actions": [
+                1
+              ],
+              "value": "5/2"
+            }
+          ],
+          "laws_differ": true,
+          "optimal_actions": [
+            1
+          ],
+          "prior": [
+            "19/66",
+            "47/66"
+          ],
+          "value": "71/33"
+        },
+        "groups": 3,
+        "name": "tree",
+        "vs_selected": {
+          "disagreement": "0",
+          "groups": 3,
+          "joint_groups": 3,
+          "mass": "1",
+          "other_groups": 3,
+          "relation": "equivalent",
+          "rows": 12
+        }
+      }
+    ],
+    "direction": "maximize",
+    "reason": "Maximum exact expected gain, then fewest groups, then input order",
+    "runner_up": "constant",
+    "selected": "tree",
+    "units": "expected utility under supplied laws",
+    "utility": [
+      [
+        "1",
+        "0"
+      ],
+      [
+        "0",
+        "3"
+      ]
+    ]
+  }
+]

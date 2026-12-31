@@ -1,0 +1,154 @@
+{
+  "answer": null,
+  "answer_sum": "c523c9e808a57a8c3cba923d2a07a488b2f35891e1a9f90d9bafc6bb3efc3ad6",
+  "certificate_bytes": 836156,
+  "checked": "accepted",
+  "choice": {
+    "expected": [
+      null,
+      {
+        "check": 19447200,
+        "discover": 0,
+        "execute": 5526000,
+        "plan": 18432000,
+        "write": 2456800
+      }
+    ],
+    "mode": "on",
+    "plain": null,
+    "reduced": {
+      "additions": "6140",
+      "bits": "6594",
+      "compositions": "0",
+      "largest_table": "4",
+      "model_entries": "10236",
+      "multiplications": "12280",
+      "nodes": "2048",
+      "peak_entries": "42"
+    },
+    "seen": {
+      "check": 0,
+      "discover": 11849248,
+      "execute": 17198483,
+      "plan": 42278516,
+      "write": 44545921
+    },
+    "take_reduced": true,
+    "why": "a sum has no plan without classes"
+  },
+  "compared_with": null,
+  "declined": null,
+  "free_kib": null,
+  "id": "sum/coins/n1024/s900/parity",
+  "joint_bits": 1024,
+  "load": null,
+  "model_sum": null,
+  "operations": {
+    "additions": 2046,
+    "compositions": 0,
+    "denominator_bits": 1435,
+    "held": 0,
+    "largest_table": 4,
+    "multiplications": 8186,
+    "nodes": 2050,
+    "numerator_bits": 1433,
+    "peak_entries": 38
+  },
+  "outside": null,
+  "reduced": true,
+  "round": 0,
+  "stages": {
+    "check": {
+      "assignments": 0,
+      "bits": null,
+      "cpu_ns": 113953523,
+      "largest_allocation": 327680,
+      "largest_table": null,
+      "live_bytes": 16369513,
+      "numbers": null,
+      "peak_kib": 25148,
+      "record_bytes": 0,
+      "rows": null,
+      "wall_ns": 114606218
+    },
+    "discover": {
+      "assignments": 0,
+      "bits": null,
+      "cpu_ns": 11873321,
+      "largest_allocation": 16384,
+      "largest_table": 8,
+      "live_bytes": 2025143,
+      "numbers": 6146,
+      "peak_kib": 7924,
+      "record_bytes": 0,
+      "rows": 3073,
+      "wall_ns": 11849248
+    },
+    "execute": {
+      "assignments": 0,
+      "bits": 1435,
+      "cpu_ns": 17250051,
+      "largest_allocation": 49152,
+      "largest_table": null,
+      "live_bytes": 6796364,
+      "numbers": null,
+      "peak_kib": 19736,
+      "record_bytes": 0,
+      "rows": null,
+      "wall_ns": 17198483
+    },
+    "generate": {
+      "assignments": 0,
+      "bits": null,
+      "cpu_ns": 2872373,
+      "largest_allocation": 65536,
+      "largest_table": null,
+      "live_bytes": 4893727,
+      "numbers": null,
+      "peak_kib": 19800,
+      "record_bytes": 0,
+      "rows": null,
+      "wall_ns": 2796736
+    },
+    "plan": {
+      "assignments": 0,
+      "bits": null,
+      "cpu_ns": 43053142,
+      "largest_allocation": 622592,
+      "largest_table": null,
+      "live_bytes": 6752173,
+      "numbers": null,
+      "peak_kib": 19736,
+      "record_bytes": 0,
+      "rows": null,
+      "wall_ns": 42278516
+    },
+    "write": {
+      "assignments": 0,
+      "bits": null,
+      "cpu_ns": 44901362,
+      "largest_allocation": 864332,
+      "largest_table": null,
+      "live_bytes": 11770020,
+      "numbers": null,
+      "peak_kib": 19800,
+      "record_bytes": 836144,
+      "rows": null,
+      "wall_ns": 44811598
+    }
+  },
+  "status": "ok",
+  "swap_kib": null,
+  "tables": [
+    0,
+    8
+  ],
+  "uses": 1,
+  "way": "on",
+  "whole_ns": 251933711,
+  "why": null,
+  "widest": [
+    2,
+    1025
+  ]
+}
