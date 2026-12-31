@@ -154,4 +154,45 @@ b.plot(width,[df.loc["wide"+str(w),"seconds"] for w in width],"o-",color=teal)
 b.set_title("Discovery and scoring • seconds")
 b.set_xticks(width)
 save("scale","Sparse binary trees   /   Observed width · four candidate families")
+
+# Small independent check. Enumerate only the four latent assignments.
+from itertools import product
+r=read("overlap1","report")
+t=read("overlap1","truth")
+obs=np.loadtxt("overlap1/test.txt")[:,1:].astype(int)
+child=t["shared"][0]
+witness=[child]+[g[0] for g in t["groups"]]
+def predictions(candidate):
+    joint=np.zeros(len(obs))
+    triple=0.
+    for h in product(range(2),repeat=2):
+        row=dict(zip(["h0","h1"],h))
+        mass=1.
+        laws={}
+        for n in candidate["nodes"]:
+            idx=0
+            for parent in n["parents"]:
+                idx=2*idx+row[parent]
+            q=p(n["rows"][idx][1])
+            name=n["name"]
+            if name in row:
+                mass*=q if row[name] else 1-q
+            else:
+                laws[int(name[1:])]=q
+        triple+=mass*np.prod([2*laws[i]-1 for i in witness])
+        prob=np.array([laws[i] for i in range(obs.shape[1])])
+        joint+=mass*np.where(obs,prob,1-prob).prod(1)
+    assert np.max(abs(-np.log(joint)/obs.shape[1]-r["scores"][candidate["selected"]]["loss"]))<1e-10
+    return triple
+
+labels=["tetrad","shared"]
+values=[predictions(next(z for z in r["candidates"] if z["selected"]==k)) for k in labels]
+values.append(np.prod(2*obs[:,witness]-1,axis=1).mean())
+fig,(a,b)=plt.subplots(1,2,figsize=(10,4))
+a.bar(["Tree","Shared child","Test data"],values,color=[ink,teal,rust])
+a.set_title("Mean sign product • "+", ".join(f"x{i}" for i in witness))
+a.axhline(0,color=ink,lw=.8)
+b.bar(["Tree","Shared child"],[r["scores"][k]["nll"] for k in labels],color=[ink,teal])
+b.set_title("Test loss • nats per measurement")
+save("overlap","Overlap   /   Third-order dependence · witness chosen after truth reveal")
 Path("gallery/index.html").write_text('<title>Factor discovery</title>'+''.join(f'<img style="width:100%;max-width:1300px" src="{q.name}">' for q in sorted(gallery.glob("*.png"))))
