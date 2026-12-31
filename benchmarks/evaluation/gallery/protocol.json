@@ -1,0 +1,16 @@
+{
+  "pilot": [0,20],
+  "fresh": [101,120],
+  "offsets": [3000,4000,5000,6000],
+  "anchor_count": 100,
+  "train_count": 400,
+  "outer_seed_offset": 9000,
+  "fold_seed": 72,
+  "baseline_seed_offset": 10000,
+  "real_seed_offset": 7100,
+  "real_indices": [0,4],
+  "real_tasks": ["Wine", "HAR"],
+  "policies": ["native","trivial","code","guarded","refinement","no_kde","no_penalty","no_split","marginal","fallback"],
+  "baselines": ["KMeans","Ward","HDBSCAN","DBSCAN","GMM","Spectral","graph6","graph12"],
+  "endpoint": "Mean paired external adjusted Rand difference of guarded vs native over the ten labeled families and 20 independent seed indices. Track false splits on five controls and held-out disjoint-refit agreement separately."
+}
