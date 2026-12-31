@@ -1,0 +1,39 @@
+{
+  "format": "compile_representations/1",
+  "frozen": false,
+  "about": "A draft. While `frozen` is false, `run` and every seed under `confirm` are refused. The program holds this file, so a change needs a new build. `open` has to be empty before the freeze.",
+  "pilot": {
+    "tree/mod8": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["parity", "mod4", "mod8"], "timed": [16, 64], "hundred": [16, 64], "tiny": [4] },
+    "tree/even": { "sizes": [4, 16, 64], "seeds": [900], "asks": ["parity", "mod8"], "timed": [64], "hundred": [64], "tiny": [4] },
+    "tree/planted": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["block"], "timed": [64], "hundred": [64], "tiny": [4] },
+    "tree/noisy": { "sizes": [4, 16, 64], "seeds": [900], "asks": ["block"], "timed": [64], "hundred": [64], "tiny": [] },
+    "tree/random": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["parity"], "timed": [64], "hundred": [64], "tiny": [4] },
+    "sum/coins": { "sizes": [4, 16, 64], "seeds": [900, 901], "asks": ["parity", "seven", "count"], "timed": [64], "hundred": [64], "tiny": [4, 16] },
+    "sum/shared": { "sizes": [4, 16], "seeds": [900], "asks": ["parity", "seven", "count"], "tiny": [4] },
+    "chain/blocks": { "sizes": [8, 16, 32], "seeds": [900, 901], "asks": ["block", "state"], "timed": [32], "hundred": [32] },
+    "chain/support": { "sizes": [8, 16, 32], "seeds": [900], "asks": ["block"] },
+    "chain/nearly": { "sizes": [8, 16, 32], "seeds": [900], "asks": ["block"] },
+    "wide/coins": { "sizes": [64], "seeds": [900], "asks": ["first", "all"] }
+  },
+  "confirm": {
+    "tree/mod8": { "sizes": [4, 8, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["parity", "mod4", "mod8"] },
+    "tree/planted": { "sizes": [4, 8, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["block"] },
+    "tree/random": { "sizes": [4, 16, 64, 256], "seeds": [601, 602, 603, 604, 605], "asks": ["parity"] },
+    "sum/coins": { "sizes": [4, 8, 16, 64, 256, 1024, 4096], "seeds": [601, 602, 603, 604, 605], "asks": ["parity", "seven", "count"] },
+    "chain/blocks": { "sizes": [8, 16, 32, 64], "seeds": [601, 602, 603, 604, 605], "asks": ["block", "state"] }
+  },
+  "limits": { "seconds": 60, "memory_kib": 524288, "threads": 1, "cells": 1000000, "numbers": 500000000, "record_bytes": 67108864, "assignments": 0 },
+  "budget_minutes": 75,
+  "samples": 7,
+  "calls": 100,
+  "tripwires": { "case": "tree/mod8/n1024/s900/parity", "ends": { "eager": "refused", "endless": "refused", "silent": "timed_out", "hungry": "failed" } },
+  "ways": {
+    "tree": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "enumerate", "read", "on x100", "off x100", "maps, whole x100", "whole x100"],
+    "tree/mod8": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "residues", "enumerate", "read", "on x100", "off x100", "maps, whole x100", "whole x100", "residues x100"],
+    "tree/even": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "residues", "enumerate", "read", "on x100", "off x100", "maps, whole x100", "whole x100", "residues x100"],
+    "sum": ["on", "off", "auto", "maps, whole", "count", "capped", "wrapped", "residues", "enumerate", "read", "on x100", "maps, whole x100", "count x100", "wrapped x100"],
+    "chain": ["on", "off", "auto", "maps, whole", "whole", "tree", "compose", "ahead", "read", "on x100", "off x100", "maps, whole x100", "whole x100", "ahead x100"],
+    "wide": ["on", "off", "auto", "whole", "read"]
+  },
+  "open": ["which sizes fit into the budget", "the cost rule of `auto`", "sums and several proofs are not built yet"]
+}
