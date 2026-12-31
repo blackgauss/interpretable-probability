@@ -295,8 +295,8 @@ fn proposals(x: &Rows, seed: u64) -> Vec<Spec> {
     out.push(shared);
     if d <= 8 {
         let mut sat = plain("saturated", d);
-        for i in 0..d {
-            sat.parents[i] = (0..i).collect();
+        for (i, parents) in sat.parents.iter_mut().enumerate() {
+            *parents = (0..i).collect();
         }
         out.push(sat);
     }
@@ -327,7 +327,7 @@ impl Spec {
         let h = self.groups.len();
         let mut peak = 0;
         let names: Vec<_> = (0..h).map(hname).collect();
-        for i in 0..h {
+        for (i, name) in names.iter().enumerate() {
             let pa: Vec<_> = self
                 .edges
                 .iter()
@@ -335,7 +335,7 @@ impl Spec {
                 .map(|(a, _)| hname(*a))
                 .collect();
             peak = peak.max(self.k.pow(1 + pa.len() as u32));
-            m = m.with(&Space::numbered(&names[i], self.k)?, &refs(&pa))?;
+            m = m.with(&Space::numbered(name, self.k)?, &refs(&pa))?;
         }
         for &i in &self.order {
             let pa: Vec<_> = self.parents[i]
@@ -509,8 +509,13 @@ fn output(path: &str, name: &str, value: &Value) {
     )
     .unwrap()
 }
+mod checks;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
+    if args.len() == 4 && args[3] == "--diagnose" {
+        return checks::oracle(&args[1], args[2].parse().unwrap());
+    }
+    assert!(args.len() == 3, "factors DIRECTORY SEED [--diagnose]");
     let dir = &args[1];
     let seed = args[2].parse::<u64>().unwrap();
     let t = Instant::now();
