@@ -346,7 +346,7 @@ pub fn graph(name: &str, n: usize) -> Outcome<Graph> {
         // Two graphs of 16 points that look the same to counts: any two neighbours have two
         // neighbours in common, and so have any two others. But they are not the same graph.
         "twins" if n == 32 => Box::new(|i, j| {
-            let (down, across) = ((i / 4 + 4 - j / 4) % 4, (i % 4 + 4 - j % 4) % 4);
+            let (down, across) = ((i / 4 + 8 - j / 4) % 4, (i % 4 + 4 - j % 4) % 4);
             i != j && i / 16 == j / 16 && if i < 16 { down == 0 || across == 0 } else { [(0, 1), (0, 3), (1, 0), (3, 0), (1, 1), (3, 3)].contains(&(down, across)) }
         }),
         // Every point has three neighbours, drawn at random: three times all points in pairs.
