@@ -167,7 +167,7 @@ and Mullee, "Confounding and Simpson's paradox" (BMJ, 1994).
 | [Numbers and networks](docs/numbers.md) | regression and Kalman filters in fractions, groups with normal noise, and small neural networks read and trained |
 | [On an ordinary computer](docs/performance.md) | times and memory on a laptop |
 
-There are 40 programs in [crates/iprob/examples](crates/iprob/examples), and the pages say what each
+There are 41 programs in [crates/iprob/examples](crates/iprob/examples), and the pages say what each
 one shows. Run one with `cargo run --release --example` and its name.
 
 There are three crates. **`iprob`** is all of the above, and a fast sampling engine that reports its
