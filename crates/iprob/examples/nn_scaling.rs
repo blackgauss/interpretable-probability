@@ -66,7 +66,8 @@ fn main() -> iprob::Result<()> {
             }
         }
         "conflict" => {
-            for pair in rows.chunks_exact_mut(2) {
+            assert_eq!(rows.len() % 2, 0);
+            for pair in rows.chunks_mut(2) {
                 pair[1].0 = pair[0].0.clone();
             }
         }

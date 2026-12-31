@@ -75,6 +75,8 @@ Seed 77 was a poor medium fit. Its numerical test loss was 9.8984 against 0.0034
 | 16 | 0.185 | 10.294 | 9.898 | 0.00139 | 3 | 19 / 112 | 11680 |
 | 16 with exact head refit | 8.065 | 10.178 | 9.952 | 5.063 | 3 | 362 / 734 | 21299 |
 
+A further release run after adding the elimination budget guard in 99ca020 reproduced the same exact refitted score and diagnostics in 8.267 s of export.
+
 The exact head refit improves training and hurts test loss here. Prefer direct conversion unless the head objective matters enough to justify the arithmetic growth. All noise runs selected the constant checkpoint. Duplicate conflicts gave median test loss 84.29 against a mean predictor at 87.57. Dependent features gave 11.91. These are stress checks on different tasks.
 
 ## Legacy regression investigation
