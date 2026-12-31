@@ -227,7 +227,7 @@ impl Dataset {
         fn shuffle<T>(items: &mut [T], seed: u64) {
             items.shuffle(&mut ChaCha8Rng::seed_from_u64(seed))
         }
-        let mut blocks = match order {
+        let blocks = match order {
             Order::Shuffle(seed) => {
                 let mut ids: Vec<_> = (0..self.len()).collect();
                 shuffle(&mut ids, seed);
@@ -266,6 +266,10 @@ impl Dataset {
                 groups.into_values().collect()
             }
         };
+        Self::split_blocks(blocks, train, validation)
+    }
+
+    fn split_blocks(mut blocks: Vec<Vec<usize>>, train: usize, validation: usize) -> Result<Split> {
         if train == 0 || train.saturating_add(validation) >= blocks.len() {
             return Err("split needs training and test blocks".into());
         }
@@ -313,8 +317,8 @@ impl View<'_> {
         let mut it = v.into_iter();
         Ok(Quantity::new(&self.space, |_| it.next().unwrap()))
     }
-    /// Normalize the given nonnegative weight column, or weight each row equally.
-    pub fn measure(&self, weight: Option<&str>) -> Result<Measure> {
+    /// Raw nonnegative masses in view order, including repeated IDs. At least one must be positive.
+    pub fn weights(&self, weight: Option<&str>) -> Result<Vec<Q>> {
         let weights = match weight {
             Some(name) => self
                 .observable(name)?
@@ -326,6 +330,18 @@ impl View<'_> {
         if weights.iter().any(|w| w < &r(0)) {
             return Err("negative weight".into());
         }
+        if !weights.iter().any(|w| w > &r(0)) {
+            return Err("zero total weight".into());
+        }
+        Ok(weights)
+    }
+    /// Total before normalization, in the same units as the supplied weights.
+    pub fn mass(&self, weight: Option<&str>) -> Result<Q> {
+        Ok(self.weights(weight)?.into_iter().sum())
+    }
+    /// Normalize the given nonnegative weight column, or weight each row equally.
+    pub fn measure(&self, weight: Option<&str>) -> Result<Measure> {
+        let weights = self.weights(weight)?;
         Measure::normalized(&weights).map_err(|e| e.to_string())
     }
     /// Row frequencies, not probability weights. Cell budget checks precede allocation.
@@ -340,5 +356,131 @@ impl View<'_> {
             rows[a][b] += 1
         }
         Counts::new(&x.shows(), &y.shows(), &rows).map_err(|e| e.to_string())
+    }
+}
+
+mod split;
+pub use split::{SplitReport, SplitSize, WindowStats};
+
+/// A row and source field where the encoder applied a fallback.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Diagnostic {
+    pub row: usize,
+    pub field: String,
+    pub value: String,
+    pub kind: &'static str,
+    pub fallback: &'static str,
+}
+
+enum Encoded<'a> {
+    Numeric,
+    Level(&'a str),
+    Missing,
+}
+impl Encoder {
+    /// Report novel and missing cells in row order. Strict mode rejects novel levels.
+    /// Missing cells are allowed only when seen during fitting.
+    pub fn diagnostics(
+        &self,
+        data: &Dataset,
+        ids: &[usize],
+        strict: bool,
+    ) -> Result<Vec<Diagnostic>> {
+        self.validate()?;
+        data.check(ids)?;
+        let columns = self
+            .fields
+            .iter()
+            .map(|(name, _, _)| data.column(name))
+            .collect::<Result<Vec<_>>>()?;
+        let mut diagnostics = vec![];
+        for &row in ids {
+            for ((name, levels, missing), &j) in self.fields.iter().zip(&columns) {
+                let value = &data.row(row)[j];
+                let (kind, fallback) = if value.is_empty() {
+                    if !missing {
+                        return Err(format!("unexpected missing value in {name} at row {row}"));
+                    }
+                    ("missing", "zero placeholder and missing indicator")
+                } else if levels
+                    .as_ref()
+                    .is_some_and(|v| v.binary_search(value).is_err())
+                {
+                    if strict {
+                        return Err(format!("unseen category {value:?} in {name} at row {row}"));
+                    }
+                    ("unseen", "all category indicators zero")
+                } else {
+                    continue;
+                };
+                diagnostics.push(Diagnostic {
+                    row,
+                    field: name.clone(),
+                    value: value.clone(),
+                    kind,
+                    fallback,
+                })
+            }
+        }
+        Ok(diagnostics)
+    }
+    fn encoded(&self, mut index: usize) -> Option<(&str, Encoded<'_>)> {
+        for (name, levels, missing) in &self.fields {
+            let width = levels.as_ref().map_or(1, Vec::len);
+            if index < width {
+                return Some((
+                    name,
+                    levels
+                        .as_ref()
+                        .map_or(Encoded::Numeric, |v| Encoded::Level(&v[index])),
+                ));
+            }
+            index -= width;
+            if *missing {
+                if index == 0 {
+                    return Some((name, Encoded::Missing));
+                }
+                index -= 1
+            }
+        }
+        None
+    }
+    /// Original column behind one encoded feature.
+    pub fn source(&self, index: usize) -> Option<&str> {
+        self.encoded(index).map(|(name, _)| name)
+    }
+
+    /// State the exact branch condition. Left is <=, right is >.
+    pub fn predicate(&self, index: usize, threshold: &Q, left: bool) -> Result<String> {
+        let (name, field) = self
+            .encoded(index)
+            .ok_or("encoded feature outside schema")?;
+        let token = |s: &str| {
+            if s != "missing" && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                s.to_owned()
+            } else {
+                format!("{s:?}")
+            }
+        };
+        let label = token(name);
+        let numeric =
+            |label: String| format!("{label} {} {threshold}", if left { "<=" } else { ">" });
+        if matches!(field, Encoded::Numeric) {
+            return Ok(numeric(label));
+        }
+        if threshold < &r(0) || threshold >= &r(1) {
+            return Ok(numeric(format!(
+                "{:?}",
+                self.names
+                    .get(index)
+                    .ok_or("encoded feature outside schema")?
+            )));
+        }
+        let negation = if left { "not " } else { "" };
+        Ok(match field {
+            Encoded::Numeric => numeric(label),
+            Encoded::Level(v) => format!("{label} is {negation}{}", token(v)),
+            Encoded::Missing => format!("{label} is {negation}missing"),
+        })
     }
 }
