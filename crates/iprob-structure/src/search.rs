@@ -129,47 +129,102 @@ pub fn discover(
     seed: u64,
     limit: Option<Budget>,
 ) -> R<(Fit, Value)> {
-    train.disjoint(val)?;
-    if bank.len() > 64 {
-        return Err("proposal limit".into());
+    discover_for(train, val, bank, seed, &[0, 1], limit)
+}
+/// Apply the observable query's shape budget before EM.
+/// With no limit, preserve candidates even when lowering is unsupported.
+pub fn discover_for(
+    train: &Evidence,
+    val: &Evidence,
+    bank: Vec<Spec>,
+    seed: u64,
+    outputs: &[usize],
+    limit: Option<Budget>,
+) -> R<(Fit, Value)> {
+    let mut session = Session::new(train, val, seed)?;
+    let (slot, trace) = session.compare(bank, outputs, limit)?;
+    Ok((session.scored.swap_remove(slot).0, trace))
+}
+
+/// Fit and score an exact ordered specification once per immutable pair
+/// of folds and optimizer seed. Each query checks its own budget afresh.
+/// Scores are never reused across parameter changes, edits or refits.
+pub struct Session<'a> {
+    train: &'a Evidence,
+    val: &'a Evidence,
+    seed: u64,
+    scored: Vec<(Fit, Vec<f64>)>,
+}
+impl<'a> Session<'a> {
+    pub fn new(train: &'a Evidence, val: &'a Evidence, seed: u64) -> R<Self> {
+        train.disjoint(val)?;
+        Ok(Self {
+            train,
+            val,
+            seed,
+            scored: vec![],
+        })
     }
-    let mut costs = vec![];
-    let mut fits = vec![];
-    let mut loss = vec![];
-    let mut params = vec![];
-    for model in bank {
-        let name = model.label.clone();
-        let time = std::time::Instant::now();
-        let cost = model.estimate(&[0, 1], limit.unwrap_or_default());
-        if let Err(ref e) = cost {
-            if limit.is_some() {
-                costs.push(json!({"label":name,"preflight_refusal":e}));
-                continue;
-            }
+    pub fn fitted(&self, slot: usize) -> Option<&Fit> {
+        self.scored.get(slot).map(|t| &t.0)
+    }
+    /// Returns an index into this session, valid while the session lives.
+    pub fn compare(
+        &mut self,
+        bank: Vec<Spec>,
+        outputs: &[usize],
+        limit: Option<Budget>,
+    ) -> R<(usize, Value)> {
+        let (train, val, seed) = (self.train, self.val, self.seed);
+        if bank.len() > 64 {
+            return Err("proposal limit".into());
         }
-        let fit = match model.fit_weighted(&train.rows, &train.weights, seed, None) {
-            Ok(m) => m,
-            Err(e) => {
-                costs.push(json!({"label":name,"fit_error":e.to_string()}));
-                continue;
+        let mut costs = vec![];
+        let mut fits = vec![];
+        let mut loss = vec![];
+        let mut params = vec![];
+        for model in bank {
+            let name = model.label.clone();
+            let time = std::time::Instant::now();
+            let cost = model.estimate(outputs, limit.unwrap_or_default());
+            if let Err(ref e) = cost {
+                if limit.is_some() {
+                    costs.push(json!({"label":name,"preflight_refusal":e}));
+                    continue;
+                }
             }
-        };
-        let v = fit.predict_logs(val)?;
-        if v.iter().any(|v| !v.is_finite()) {
-            costs.push(json!({"label":name,"score_error":"nonfinite"}));
-            continue;
+            let known = self.scored.iter().position(|(f, _)| f.spec == model);
+            let slot = if let Some(i) = known {
+                i
+            } else {
+                if self.scored.len() >= 64 {
+                    return Err("session candidate limit".into());
+                }
+                let fit = match model.fit_weighted(&train.rows, &train.weights, seed, None) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        costs.push(json!({"label":name,"fit_error":e.to_string()}));
+                        continue;
+                    }
+                };
+                let v = fit.predict_logs(val)?;
+                if v.iter().any(|v| !v.is_finite()) {
+                    costs.push(json!({"label":name,"score_error":"nonfinite"}));
+                    continue;
+                }
+                self.scored.push((fit, v.into_iter().map(|z| -z).collect()));
+                self.scored.len() - 1
+            };
+            let (fit, values) = &self.scored[slot];
+            costs.push(json!({"label":name,"index":fits.len(),"reused":known.is_some(),"cost":cost,"largest":fit.peak,"rounds":fit.rounds,"settled":fit.settled,"ms":time.elapsed().as_secs_f64()*1000.}));
+            params.push(fit.params);
+            loss.push(values.clone());
+            fits.push(slot);
         }
-        costs.push(json!({"label":name,"index":fits.len(),"cost":cost,"largest":fit.peak,"rounds":fit.rounds,"settled":fit.settled,"ms":time.elapsed().as_secs_f64()*1000.}));
-        params.push(fit.params);
-        loss.push(v.into_iter().map(|z| -z).collect());
-        fits.push(fit);
+        if fits.is_empty() {
+            return Err(format!("no feasible model {costs:?}"));
+        }
+        let (winner, decision) = select(val, &loss, &params)?;
+        Ok((fits[winner], json!({"trials":costs,"decision":decision})))
     }
-    if fits.is_empty() {
-        return Err(format!("no feasible model {costs:?}"));
-    }
-    let (winner, decision) = select(val, &loss, &params)?;
-    Ok((
-        fits.swap_remove(winner),
-        json!({"trials":costs,"decision":decision}),
-    ))
 }

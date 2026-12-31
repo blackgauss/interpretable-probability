@@ -1,3 +1,4 @@
+mod policies;
 use iprob_compiler::{certify, verify, Budget};
 use iprob_structure::{evidence::Evidence, mean, quotient, search};
 use serde_json::{json, Value};
@@ -34,7 +35,10 @@ fn read(dir: &Path, key: &str) -> R<Evidence> {
 fn main() -> R<()> {
     let a: Vec<_> = std::env::args().collect();
     if a.len() != 3 {
-        return Err("client fit|verify DIR".into());
+        return Err("client fit|verify|policies DIR".into());
+    }
+    if a[1] == "policies" {
+        return policies::run(&a[2]);
     }
     let d = Path::new(&a[2]);
     if a[1] == "verify" {

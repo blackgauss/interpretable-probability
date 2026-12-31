@@ -1,5 +1,8 @@
 //! Native structure search on anonymous binary measurements. See benchmarks/factors.
+#![doc = include_str!("../README.md")]
 pub mod edits;
+pub mod quotient;
+pub mod search;
 use iprob::{rat_int, Diagram, HiddenClass, Meaning, ModelClass, Space};
 use iprob_symmetry::Partition;
 use rand::{seq::SliceRandom, SeedableRng};
@@ -62,12 +65,12 @@ pub fn group(r: &Mat, tetrad: bool) -> Block {
         minor(r, i, j, &mut w)
     };
     let mut joins = vec![];
-    for i in 0..r.len() {
-        for j in 0..i {
+    for (i, row) in r.iter().enumerate() {
+        for (j, cell) in row[..i].iter().enumerate() {
             if if tetrad {
-                r[i][j].abs() >= 0.18 && residual(i, j) <= 0.15
+                cell.abs() >= 0.18 && residual(i, j) <= 0.15
             } else {
-                r[i][j].abs() >= 0.45
+                cell.abs() >= 0.45
             } {
                 joins.push((i, j))
             }
@@ -296,6 +299,8 @@ impl Spec {
     ) -> iprob::Result<Fit> {
         self.validate().map_err(iprob::Error::Malformed)?;
         if data.is_empty()
+            || data.len() > 100000
+            || data.len() * self.order.len() > 16_777_216
             || data.len() != weights.len()
             || data.iter().any(|r| r.len() != self.order.len())
         {
@@ -484,13 +489,16 @@ pub fn weights(train: &Data, f: &[Fit], seed: u64) -> (Vec<f64>, Vec<f64>) {
 pub fn blend(logs: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
     (0..logs[0].len())
         .map(|i| {
-            logs.iter()
+            let terms = logs
+                .iter()
                 .zip(w)
-                .map(|(l, t)| l[i].exp() * t)
-                .sum::<f64>()
-                .ln()
+                .filter(|(_, t)| **t > 0.)
+                .map(|(l, t)| l[i] + t.ln());
+            let peak = terms.clone().fold(f64::NEG_INFINITY, f64::max);
+            if peak == f64::NEG_INFINITY {
+                return peak;
+            }
+            peak + terms.map(|v| (v - peak).exp()).sum::<f64>().ln()
         })
         .collect()
 }
-pub mod quotient;
-pub mod search;

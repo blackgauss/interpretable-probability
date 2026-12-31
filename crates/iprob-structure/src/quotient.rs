@@ -79,16 +79,28 @@ pub fn fit(train: &Evidence, val: &Evidence) -> R<Value> {
 
 /// Load the original tree, route each row and cross-check the saved block law.
 pub fn predict(packet: &Value, data: &Evidence) -> R<Vec<(usize, Rational)>> {
+    predict_inputs(packet, data.rows.iter().map(|r| &r[..r.len() - 1]))
+}
+/// Route fresh feature vectors with no label column.
+pub fn predict_inputs<'a>(
+    packet: &Value,
+    rows: impl IntoIterator<Item = &'a [usize]>,
+) -> R<Vec<(usize, Rational)>> {
     let m = Model::from_value(&packet["tree"])?;
+    if m.task() != Task::Classification(2) || packet["features"] != m.names().len() {
+        return Err("expected binary classifier and matching feature map".into());
+    }
     let blocks: Vec<usize> =
         serde_json::from_value(packet["blocks"].clone()).map_err(|e| e.to_string())?;
     if blocks.is_empty() || blocks.len() > 8 || blocks.windows(2).any(|w| w[0] >= w[1]) {
         return Err("bad block mapping".into());
     }
-    data.rows
-        .iter()
+    rows.into_iter()
         .map(|r| {
-            let row = input(r);
+            if r.len() != m.names().len() || r.iter().any(|&b| b > 1) {
+                return Err("expected complete binary features".into());
+            }
+            let row: Vec<_> = r.iter().map(|&b| rat_int(b as i64)).collect();
             let i = blocks
                 .binary_search(&m.assignments(&row)?[0])
                 .map_err(|_| "missing block")?;

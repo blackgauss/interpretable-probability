@@ -127,7 +127,7 @@ impl Evidence {
             let i = cols.iter().fold(0usize, |v, &j| v * 2 + row[j]);
             cells[i] += w;
             let (s, n) = sums.entry(id).or_insert((0i64, 0u64));
-            *s += if (cols.len() - i.count_ones() as usize) % 2 == 0 {
+            *s += if (cols.len() - i.count_ones() as usize).is_multiple_of(2) {
                 w as i64
             } else {
                 -(w as i64)
