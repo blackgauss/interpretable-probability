@@ -385,7 +385,7 @@ impl Training {
         }
         scale.restore(&mut best)?;
         let names = |s: &[&str]| s.iter().map(|v| v.to_string()).collect();
-        Ok(Checkpoint {
+        let checkpoint = Checkpoint {
             draft: best,
             from: names(from),
             to: names(to),
@@ -395,7 +395,15 @@ impl Training {
             stop,
             workspace_bytes,
             data_bytes,
-        })
+        };
+        // Folding centering into a bias can destroy significant digits when
+        // inputs have a large offset. Validate the actual returned model.
+        let reported = checkpoint.history[epoch];
+        let actual = checkpoint.error(validation)?;
+        if (actual - reported).abs() > 1e-8 * (1.0 + reported) {
+            return Err(bad(format!("restoring original units changed validation loss from {reported} to {actual}, center the data before training")));
+        }
+        Ok(checkpoint)
     }
 }
 

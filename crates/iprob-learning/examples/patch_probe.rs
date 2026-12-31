@@ -53,7 +53,7 @@ fn read(dir: &Path, file: &str) -> (Vec<Patch>, Vec<usize>) {
     assert_eq!(bytes.len(), N * 3073);
     let mut patches = Vec::new();
     let mut labels = Vec::new();
-    for record in bytes.chunks_exact(3073) {
+    for record in bytes.as_chunks::<3073>().0 {
         labels.push(record[0] as usize);
         for k in 0..16 {
             patches.push(patch(&record[1..], k / 4, k % 4));
@@ -189,7 +189,9 @@ fn main() {
     for count in [3, 16] {
         probe(
             if count == 3 { "rgb" } else { "raw" },
-            rows.chunks_exact(16)
+            rows.as_chunks::<16>()
+                .0
+                .iter()
                 .map(|image| {
                     image
                         .iter()
@@ -205,7 +207,7 @@ fn main() {
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
     for shuffle in [false, true] {
         let name = if shuffle { "shuffled" } else { "spatial" };
-        let mut features = vec![Vec::with_capacity(256); 2 * N];
+        let mut features: Vec<Vec<f64>> = (0..2 * N).map(|_| Vec::with_capacity(256)).collect();
         for dir in [1, 4] {
             let train = sample(&rows, dir, 4096, 817, shuffle);
             let valid = sample(&validation, dir, 512, 818, shuffle);

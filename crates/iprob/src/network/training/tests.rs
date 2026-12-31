@@ -230,3 +230,21 @@ fn malformed_inputs_and_resource_limits() {
     }
     assert!(fit.export(&[], p).is_err());
 }
+
+#[test]
+fn large_offsets_cannot_silently_change_the_selected_model() {
+    let rows: Vec<_> = (-8..=8)
+        .map(|i| row((1_i64 << 52) + i, 3 * i + 1))
+        .collect();
+    let run = Training {
+        epochs: 500,
+        batch: 4,
+        ..Default::default()
+    }
+    .fit(&["x"], &["y"], &[], &rows[..14], &rows[14..]);
+    match run {
+        Err(Error::Malformed(s)) => assert!(s.contains("restoring original units")),
+        Ok(fit) => assert!((fit.history[fit.epoch] - fit.error(&rows[14..]).unwrap()).abs() < 1e-8),
+        _ => panic!("unexpected failure"),
+    }
+}
