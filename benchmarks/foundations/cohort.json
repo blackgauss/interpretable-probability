@@ -1,0 +1,195 @@
+{
+  "accuracy": {
+    "baseline": "134472869/144408825",
+    "brier_reduction": "11681652762647/3791619770523750",
+    "gain": "0",
+    "groups": [
+      {
+        "group": 0,
+        "law": [
+          "236/275",
+          "39/275"
+        ],
+        "mass": "801",
+        "observed": "1",
+        "optimal_actions": [
+          0
+        ],
+        "value": "236/275"
+      },
+      {
+        "group": 1,
+        "law": [
+          "4207/4322",
+          "115/4322"
+        ],
+        "mass": "1386",
+        "observed": "0",
+        "optimal_actions": [
+          0
+        ],
+        "value": "4207/4322"
+      }
+    ],
+    "improves_decision": false,
+    "laws_differ": true,
+    "optimal_actions": [
+      0
+    ],
+    "prior": [
+      "134472869/144408825",
+      "9935956/144408825"
+    ],
+    "used_in_splits": false,
+    "value": "134472869/144408825"
+  },
+  "constant": "4907335660/39350260161",
+  "custom": {
+    "baseline": "-9935956/16045425",
+    "brier_reduction": "11681652762647/3791619770523750",
+    "gain": "2047/13365",
+    "groups": [
+      {
+        "group": 0,
+        "law": [
+          "236/275",
+          "39/275"
+        ],
+        "mass": "801",
+        "observed": "1",
+        "optimal_actions": [
+          1
+        ],
+        "value": "-236/275"
+      },
+      {
+        "group": 1,
+        "law": [
+          "4207/4322",
+          "115/4322"
+        ],
+        "mass": "1386",
+        "observed": "0",
+        "optimal_actions": [
+          0
+        ],
+        "value": "-1035/4322"
+      }
+    ],
+    "improves_decision": true,
+    "laws_differ": true,
+    "optimal_actions": [
+      0
+    ],
+    "prior": [
+      "134472869/144408825",
+      "9935956/144408825"
+    ],
+    "used_in_splits": false,
+    "value": "-67305769/144408825"
+  },
+  "depth": 1,
+  "description": "Estimated probabilities of \"y\" in order [\"0\", \"1\"] are 0.858182, 0.141818.\nField \"app\" is unseen. Used all category indicators zero.\nValidation selected depth 1, the shallowest within 0.000000 of best loss 0.146455.\nTree 1 kept 1019 rows (mass 3025) and excluded 1453 using risk > 1/2. Weighted target totals [2596.000000, 429.000000] give [0.858182, 0.141818].\nEach tree has weight 1. Groups may overlap.",
+  "diagnostics": 62,
+  "expected": "39/275",
+  "full": "68693540701900401657693397558985418629307645900780426414235419857527/570999056985917372849141248069525210387530503135063667869086376368200",
+  "selected": "91316777055457/772366990291875",
+  "stats": {
+    "excluded": {
+      "groups": 216,
+      "mass": "701",
+      "period": [
+        "72",
+        "104"
+      ],
+      "rows": 240
+    },
+    "test": {
+      "groups": 288,
+      "mass": "2187",
+      "period": [
+        "96",
+        "119"
+      ],
+      "rows": 744
+    },
+    "train": {
+      "groups": 864,
+      "mass": "7347",
+      "period": [
+        "0",
+        "71"
+      ],
+      "rows": 2472
+    },
+    "validation": {
+      "groups": 288,
+      "mass": "2260",
+      "period": [
+        "72",
+        "95"
+      ],
+      "rows": 744
+    }
+  },
+  "rows": 4200,
+  "positives": 333,
+  "history": [
+    {
+      "best": false,
+      "current": false,
+      "decimal": 0.15269906604153458,
+      "depth": 0,
+      "loss": "4656985742/30497801085",
+      "selected": false
+    },
+    {
+      "best": true,
+      "current": true,
+      "decimal": 0.14645513939777338,
+      "depth": 1,
+      "loss": "233785715974873/1596295745825000",
+      "selected": true
+    },
+    {
+      "best": false,
+      "current": false,
+      "decimal": 0.14988062021256285,
+      "depth": 2,
+      "loss": "18036885919112306485949/120341681890107866694000",
+      "selected": false
+    },
+    {
+      "best": false,
+      "current": false,
+      "decimal": 0.15082414680083023,
+      "depth": 3,
+      "loss": "4901295689878004912350876048351799947/32496757275546708894130376193671250000",
+      "selected": false
+    },
+    {
+      "best": false,
+      "current": false,
+      "decimal": 0.15114448481779555,
+      "depth": 4,
+      "loss": "7037648964463216527625243677658211257419772491794051569479593/46562393414136753030124674899296870111057424279872337253942000",
+      "selected": false
+    },
+    {
+      "best": false,
+      "current": false,
+      "decimal": 0.1521708936025774,
+      "depth": 5,
+      "loss": "10640258140764182479095075350241969412307041031624883884824819/69923083770232671347378276557793216772968020629582693703074000",
+      "selected": false
+    },
+    {
+      "best": false,
+      "current": false,
+      "decimal": 0.15186875319664644,
+      "depth": 6,
+      "loss": "12219742336055706667228886276264796649110624976483641555882331392331/80462518318254973353227286484419938613032730832101502019212820214000",
+      "selected": false
+    }
+  ]
+}
