@@ -1,5 +1,7 @@
 # What can we learn from finite observations?
 
+This report describes the original release at 21fd38a. See [weighted learning and evaluation](foundations.md) for subsequent work.
+
 **The strongest result is that the same fitted object can predict a new case, show the observations supporting it and answer a decision question.** The biggest obstacle to wider use is the cost of dense data and retained evidence. Predictive quality also depends on which distinctions the representation preserves.
 
 [Install and try it](README.md) · [Architecture and mathematical mapping](architecture.md) · [Development record](progress.md) · [Interactive wine model](../../benchmarks/empirical/wine.html)

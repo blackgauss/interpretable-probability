@@ -1,6 +1,8 @@
 # Learning from a table
 
-[Results and boundaries](report.md) · [Architecture](architecture.md) · [Benchmark](../../benchmarks/learning/RESULTS.md) · [Interactive wine model](../../benchmarks/empirical/wine.html)
+[Counts and rare decisions](practitioner.md) · [Foundations report](foundations.md) · [Rust cohort](../../crates/iprob-tabular/examples/cohort.rs) · [Partitions and decisions](../../crates/iprob-learning/examples/decisions.md)
+
+[Original results and boundaries](report.md) · [Architecture](architecture.md) · [Benchmark](../../benchmarks/learning/RESULTS.md) · [Interactive wine model](../../benchmarks/empirical/wine.html)
 
 Start with one fitted tree when you want a short explanation. Try several feature subsets for better prediction. Both models return the training evidence behind their answers.
 
@@ -41,7 +43,7 @@ The learned split is at size 3. Both matching rows have label yes. The estimate 
 
 ## Real tables and splits
 
-Use CSV paths, records or DataFrames. CSV files require a header and comma separators. Empty cells denote missing observations. Pass fully specified features at prediction time. New levels have all-zero indicators. A column inferred numeric rejects new nonnumeric text. Missing cells unseen during fitting are rejected. Preserve decimal spelling with CSV strings for exact input. See [data semantics](../../crates/iprob-data/README.md).
+Use CSV paths, records or DataFrames. CSV files require a header and comma separators. Empty cells denote missing observations. Pass fully specified features at prediction time. New levels have all-zero category indicators and produce a warning in the CLI and Python. Use strict=True to reject them. A column inferred numeric rejects new nonnumeric text. Missing cells unseen during fitting are rejected. Preserve decimal spelling with CSV strings for exact input. See [data semantics](../../crates/iprob-data/README.md).
 
 ```python
 rows = iprob.read_csv("subjects.csv")
@@ -74,7 +76,7 @@ iprob-tabular simplify activity.json 0 constant.json
 iprob-tabular fit housing.csv price price.json --regression
 ```
 
-The value command requires a fitted column, here sensor_mode. It uses exact class probabilities, an equally weighted reference population and unit utility for correct classification. Rust accepts an arbitrary class-by-action utility table. Large dense reference queries fail with a budget error.
+The value command requires a fitted column, here sensor_mode. It uses exact class probabilities, an equally weighted reference population and unit utility for correct classification. Supply a named class-by-action table with --utility and a reference mass column with --weight. Use --details for conditional laws and actions. Large dense reference queries fail with a budget error.
 
 Model files record training-row membership, aggregates and category names. Keep them private. Read only trusted files. Structural validation cannot authenticate where a model came from.
 
