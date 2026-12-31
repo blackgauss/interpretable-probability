@@ -24,15 +24,22 @@
 
 mod adversarial;
 mod bench;
-mod expr;
-mod finite;
-mod fixtures;
-mod neural;
-mod plan;
-mod repeat;
+#[allow(unused_imports)]
+use iprob_compiler::expr;
+#[allow(unused_imports)]
+use iprob_compiler::finite;
+#[allow(unused_imports)]
+use iprob_compiler::fixtures;
+#[allow(unused_imports)]
+use iprob_compiler::neural;
+#[allow(unused_imports)]
+use iprob_compiler::plan;
+#[allow(unused_imports)]
+use iprob_compiler::repeat;
 mod stronger;
 mod trained;
-mod verify;
+#[allow(unused_imports)]
+use iprob_compiler::verify;
 
 use bench::Expected;
 use plan::{prove, refuse, Answer, Code, Limits, Model, Outcome, Plan, Question, Rule, Rules};

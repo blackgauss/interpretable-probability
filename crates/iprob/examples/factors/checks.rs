@@ -57,6 +57,7 @@ pub(super) fn oracle(dir: &str, seed: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iprob::{rat_int, HiddenClass, Space};
     #[test]
     fn counted() {
         let x = Space::numbered("x0", 2).unwrap();

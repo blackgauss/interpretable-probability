@@ -621,15 +621,15 @@ fn pretty(manifest: &Value) -> String {
 const SOURCES: [(&str, &str); 11] = [
     ("adversarial.rs", include_str!("adversarial.rs")),
     ("bench.rs", include_str!("bench.rs")),
-    ("expr.rs", include_str!("expr.rs")),
-    ("finite.rs", include_str!("finite.rs")),
-    ("fixtures.rs", include_str!("fixtures.rs")),
+    ("expr.rs", include_str!("../../../iprob-compiler/src/expr.rs")),
+    ("finite.rs", include_str!("../../../iprob-compiler/src/finite.rs")),
+    ("fixtures.rs", include_str!("../../../iprob-compiler/src/fixtures.rs")),
     ("main.rs", include_str!("main.rs")),
-    ("neural.rs", include_str!("neural.rs")),
-    ("plan.rs", include_str!("plan.rs")),
-    ("repeat.rs", include_str!("repeat.rs")),
+    ("neural.rs", include_str!("../../../iprob-compiler/src/neural.rs")),
+    ("plan.rs", include_str!("../../../iprob-compiler/src/plan.rs")),
+    ("repeat.rs", include_str!("../../../iprob-compiler/src/repeat.rs")),
     ("stronger.rs", include_str!("stronger.rs")),
-    ("verify.rs", include_str!("verify.rs")),
+    ("verify.rs", include_str!("../../../iprob-compiler/src/verify.rs")),
 ];
 
 fn said(program: &str, words: &[&str]) -> Option<String> {

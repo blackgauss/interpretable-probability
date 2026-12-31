@@ -82,6 +82,8 @@ dependencies = [
 name = "iprob"
 version = "0.1.0"
 dependencies = [
+ "iprob-compiler",
+ "iprob-structure",
  "iprob-symmetry",
  "num-bigint",
  "num-integer",
@@ -108,6 +110,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "iprob-compiler"
+version = "0.1.0"
+dependencies = [
+ "iprob",
+ "iprob-symmetry",
+ "num-bigint",
+ "num-integer",
+ "rand",
+ "rand_chacha",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "iprob-data"
 version = "0.1.0"
 dependencies = [
@@ -125,6 +141,20 @@ version = "0.1.0"
 dependencies = [
  "iprob",
  "iprob-train",
+ "rand",
+ "rand_chacha",
+ "serde_json",
+]
+
+[[package]]
+name = "iprob-structure"
+version = "0.1.0"
+dependencies = [
+ "iprob",
+ "iprob-compiler",
+ "iprob-data",
+ "iprob-learning",
+ "iprob-symmetry",
  "rand",
  "rand_chacha",
  "serde_json",
