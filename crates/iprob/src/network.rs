@@ -95,7 +95,7 @@ fn distance<'a>(all: impl Iterator<Item = (Vec<Rational>, &'a Vec<Rational>)>) -
 }
 
 /// The weights with the smallest error for a layer that is linear, exactly.
-fn best_last(inputs: &[Vec<Rational>], cases: &[Case]) -> Layer {
+fn best_last(inputs: &[Vec<Rational>], cases: &[Case]) -> (Layer, Rational) {
     let (n, m) = (inputs[0].len(), cases[0].1.len());
     let mut a = vec![vec![rat_zero(); n + 1]; n + 1];
     let mut b = vec![vec![rat_zero(); m]; n + 1];
@@ -110,7 +110,12 @@ fn best_last(inputs: &[Vec<Rational>], cases: &[Case]) -> Layer {
     // These equations always have an answer. If there are many, all are as good.
     let (x, _) = solve(&a, &b, m).expect("least squares has a solution");
     let matrix = (0..m).map(|j| (0..n).map(|i| x[i][j].clone()).collect()).collect();
-    (matrix, x[n].clone())
+    // At a least-squares solution XᵀXβ = XᵀY, even with dependent columns.
+    // Thus ||Y - Xβ||² = ||Y||² - ⟨β, XᵀY⟩. Avoid evaluating the often
+    // large fractions in β on every case for each candidate rounding.
+    let total: Rational = cases.iter().flat_map(|(_, y)| y).map(|v| v * v).sum();
+    let explained: Rational = x.iter().zip(&b).map(|(row, rhs)| dot(row, rhs)).sum();
+    ((matrix, x[n].clone()), (total - explained) / rat_int(cases.len() as i64))
 }
 
 /// The fraction with the smallest bottom from `low` to `high`.
@@ -394,8 +399,7 @@ impl Network {
         ends.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         let floor = floor(cases);
-        let line = best_last(&ins.iter().map(|x| x.to_vec()).collect::<Vec<_>>(), cases);
-        let line = distance(cases.iter().map(|(x, y)| (run_layer(&line, x, false), y)));
+        let (_, line) = best_last(&ins.iter().map(|x| x.to_vec()).collect::<Vec<_>>(), cases);
         // The best in decimals may lose the most in rounding, so that is done for a few.
         ends.truncate(ROUNDED);
         let all: Vec<(Vec<Layer>, Rational)> = ends
@@ -468,8 +472,7 @@ fn rounded(
     let mut tried = vec![];
     for k in 1.. {
         let (layers, inputs) = hidden(fine(k));
-        let end = best_last(&inputs, cases);
-        let e = error(&inputs, &end);
+        let (end, e) = best_last(&inputs, cases);
         let done = e == *floor;
         tried.push((layers, inputs, end, e));
         // finer ones are close to the draft, and so to each other
@@ -584,6 +587,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn last_layer_loss_matches_direct_scoring_with_dependent_inputs() {
+        // Two outputs, a duplicated input, and contradictory observations.
+        let cases: Vec<Case> = [(-2, 1), (0, 3), (1, 4), (1, 7)]
+            .iter()
+            .map(|&(x, y)| (vec![r(x, 3), r(x, 3)], vec![r(y, 5), r(x - y, 7)]))
+            .collect();
+        let inputs: Vec<_> = cases.iter().map(|c| c.0.clone()).collect();
+        let (layer, loss) = best_last(&inputs, &cases);
+        assert!(loss > rat_zero());
+        assert_eq!(loss, distance(cases.iter().map(|(x, y)| (run_layer(&layer, x, false), y))));
+    }
+
     /// The floor and the last layer, by what makes them right: a distance that cannot be
     /// lowered in any direction, and answers that are the same for the same inputs.
     #[test]
@@ -594,8 +610,9 @@ mod tests {
                 .map(|_| (whole(&[g.random_range(-1..2), g.random_range(-1..2)]), whole(&[g.random_range(-4..5)])))
                 .collect();
             let inputs: Vec<Vec<Rational>> = cases.iter().map(|c| c.0.clone()).collect();
-            let best = best_last(&inputs, &cases);
+            let (best, optimum) = best_last(&inputs, &cases);
             let error = |l: &Layer| distance(cases.iter().map(|(x, y)| (run_layer(l, x, false), y)));
+            assert_eq!(optimum, error(&best));
             for i in 0..3 {
                 for by in [r(1, 100), r(-1, 100)] {
                     let mut other = best.clone();
