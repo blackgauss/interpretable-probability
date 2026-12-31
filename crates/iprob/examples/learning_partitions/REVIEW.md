@@ -5,6 +5,8 @@ Nothing on this page is a result about learning or about speed. Those belong int
 
 **State.** All checks below pass. 44 faults were put in one at a time, and the check finds each of them. Three of
 them it did not find at first, and it was made stricter for these.
+The full run was worked out a second time by another program, and nothing in its files is wrong. But the three gates about
+cost that passed there do not hold against a [stronger simple way](#the-strongest-cases-against-what-passed).
 
 ## How to repeat it
 
@@ -160,8 +162,103 @@ there twice, and makes the sums in `hashes.txt` fit again. Each one is found for
 **A real run.** `verify` was tried on a small pilot: two clouds of 120 points, the cases of `cost` for 6 points and those of `observed`,
 96 records in all. Every answer was right. But it said that `relations on histories` for `cloud/arms3/n120/s900` does not come out
 the same again. That was no wrong result: `best_ari` was 0.10262414954955568 in the file and 0.10262414954955569 when it was made again, as
-reading a float from JSON can change its last digit. Floats have to be compared to 12 digits and not bit for bit. With
-that changed in a private copy, all 96 came out the same.
+reading a float from JSON can change its last digit. With metrics compared to 12 digits, in a private copy, all 96 came out the
+same. `bench.rs` was changed since to read floats exactly, and has a test for that. After that a larger pilot was checked, with
+117 clouds and `cost` up to 9 points. All 2,907 answers were right, but `verify` called a proof wrong that was only too long
+for the checker. That was a fault of `bench.rs` too. With both repaired, a small pilot of 146 records passed from start to end.
+Two copies with one fault each and with right sums were refused: two chances exchanged in `cost/groups/n6/s900`, and one state of
+`cost/chain/n6/s900` sent to another block.
+
+## The full run, worked out a second time
+
+This is about the first full run, `evidence/run`. What was changed because of it is in `REPORT.md`.
+
+A second program was written for this from the brief and the formats of the files. It is in another language and is not kept
+here. It shares no code with the experiment, but the way in which a seed makes a case had to be written the same again. The sums in
+`inputs.jsonl` say whether that came out right, and they do for all 468 clouds and all 84 cases of `cost`.
+
+| what | how much | not the same |
+|---|---|---|
+| the numbers of the demo | all | 0 |
+| index, count error, loss, splits and regret of each cloud, from its partition | 10,764 partitions | 0. The index differs by at most 2e-16 |
+| joins taken back or not, and what that gained | 7,488 | 0 |
+| the best of all coarsenings of the greedy partition, by listing them | 331 clouds with up to 7 greedy groups | 0 |
+| `likelihood` and `held out` on coarsenings: hidden points, answers, choice, expected loss | 130 choices on 65 clouds | 0 |
+| the observation model: chances, posteriors, groups, choices, losses, worth of one more pair | 10 cases, both ways | 0 |
+| answers of `cost`, by adding up | 624 records | 0 |
+| proofs that were written down: their tables, and the answer from these | 129 | 0 |
+| the bridge, from what was given | 60 | 0. 252 changed ones were all refused: a block, a mass, an answer, a name or a step |
+| paired differences with intervals from other draws | 74 lines, 12 gates | 0 verdicts |
+| cost gates, from the single rounds | 6 gates | 0 verdicts |
+| whole cases done again by the experiment itself, all but times | 9,085 records | 0 |
+
+`verify` had time for 2,329 of the 11,408 records, and these are the first 101 clouds in the order of the manifest. They are
+spirals with one to three arms and no others, and of `cost` only the proofs were checked again. All other records were then done
+again apart from it, so now each one has been. For the 367 other clouds that was the same program with one more command, which does
+many of them in one process. The rest used the program of the run as it is. `verify` was changed after that: it now takes the first seed of
+every shape and size, then the second, and so on. In the full run that was made again with the final files it had time for 2,078 records, and all came out the same.
+
+The intervals of `summarize.py` draw 12 clouds from 12, which makes them about 4% too short. With Student's t in their place
+no verdict changes. The nearest one is `learned on coarsenings` against `polar alone` on 4 and 5 groups. It ends at +0.047, and
+from +0.050 on it would be called blind. It has 72 clouds and needs 131, so "not passed" says no more there than "blind".
+
+### The strongest cases against what passed
+
+**Fewer states do not pay for one table.** `fewer states` and `fewer states, by arrows` passed on `observed` only, against `indexed` and `kept`.
+Both of these write every chance of the table as a long whole number and keep a list of them. One pass over the same table does not
+need that. It adds up mass times chance for each answer in whole numbers of 128 bits, over one denominator, and keeps the answer
+for the next use. It gave the same fractions in all 12 cases of `observed`:
+
+| points | uses | one pass | `grouped, indexed` | `kept` |
+|---|---|---|---|---|
+| 7 | 1 | 0.09 ms | 0.23 ms | 0.41 ms |
+| 8 | 1 | 0.35 ms | 0.85 ms | 2.0 ms |
+| 9 | 1 | 2.0 ms | 4.8 ms | 12 ms |
+| 9 | 100 | 2.1 ms | 7.5 ms | 12 ms |
+
+It was at least twice as fast as both grouped ways in each of the 12 cases, so all six regimes that passed would be lost.
+There is a reason for that: to check that a block has equal rows, `factor` reads all rows, and that is as much as it takes to
+answer. Blocks can only pay if they are used for more than one law or question, and a run has no such case with a table of chances.
+
+**Neither does generating coarsenings, by the rule of 9/10.** `generate, by numbers` passed for `sparse` with 8 and 9 points and 100 uses. Instead of block numbers
+each partition can be one number with a bit for each pair of points, and then "keeps these blocks whole" is one `and`. That gave the same
+answers in the first 100 questions of all 12 cases. It took 0.82 to 0.99 of the time of `generated, indexed` with 8 points, and 0.84 to 0.86 with 9.
+
+Both were measured in one process, 14 rounds in turns after one to warm up, with other work on the machine. That is no
+gate. It is enough to say that the rivals in the manifest were not the strongest ones. Both ways are in the example now, as `one pass` and
+`pairs as bits`. `later` measures them like all others, one process for each, and comes to the same: see `REPORT.md`.
+
+**The right number of groups and the wrong partition.** `cloud/arms2-gap/n800/s606` has two arms with a gap. The greedy joins stop at
+four groups with an index of 0.50. Joining the right two pairs of them gives 0.975, and that is among the candidates. `learned on histories` takes
+two groups too, and joins the wrong ones: 0.02, with a count error of 0. `relations on histories` keeps the four. So a count error of 0 says little.
+
+**More histories are not all candidates.** For `cloud/arms2-gap/n800/s602` one of the 15 coarsenings of the greedy partition has 0.965, and
+`learned on coarsenings` takes it. The best of 4,028 candidates from histories has 0.514. Coarsenings have the better candidate, by more than 0.02, on 53 of 396
+clouds, and histories on 184. Neither pool contains the other.
+
+**Does `revision` only count candidates?** Histories have about 4,000 candidates, and coarsenings a median of 15. Where there were at least
+1,000 coarsenings, on 56 clouds, `learned on histories` was still better by 0.052, give or take 0.037. This was looked at afterwards and has few clouds.
+On the 100 clouds with ten or more greedy groups the coarsenings are a sample too, though the manifest says that they are listed completely.
+
+**Taught on two arms, it passes on average only.** On `rings3` it is 0.244 below `greedy`, and on `arms3` 0.119. For `cloud/rings3/n800/s600`
+the greedy partition has 0.996 and is among the candidates, and this way takes one with 13 groups and 0.308. On 5 arms alone nothing is shown:
++0.040, give or take 0.06. What passes for `4 and 5 groups` comes from 4 arms.
+
+**It has not learned to say two.** `learned on histories` says two groups for none of the 72 clouds with 4 or 5 arms. But it says the right number
+for only a third of `arms4` and a sixth of `arms5`, mostly too many, and two or more for every cloud with one group. No cloud in
+`train` had one group.
+
+One case again, with everything but the times as in the run. A learned way takes some seconds more, as it learns first. All seven were tried:
+
+```sh
+cargo run --release -p iprob --example learning_partitions -- one cloud/arms2-gap/n800/s606 "learned on histories"
+cargo run --release -p iprob --example learning_partitions -- one cloud/arms2-gap/n800/s602 "learned on histories"
+cargo run --release -p iprob --example learning_partitions -- one cloud/arms2-gap/n800/s602 "learned on coarsenings"
+cargo run --release -p iprob --example learning_partitions -- one cloud/rings3/n800/s600 "learned on histories, with polar, taught on two arms"
+cargo run --release -p iprob --example learning_partitions -- one cost/observed/n9/s800 "grouped, indexed"
+cargo run --release -p iprob --example learning_partitions -- one cost/same-support/n7/s800 "grouped, compiler"   # blocks are refused
+cargo run --release -p iprob --example learning_partitions -- one observed/pairs/n6/s702 library                  # most probable is not least loss
+```
 
 ## The adjusted Rand index
 
@@ -183,6 +280,10 @@ count of those. How bad a split is can only be seen from the loss in pairs. The 
 - Nothing above 7 points was compared with all partitions. Up to 500 points only one answer at a time is worked out again.
 - Whether a score is a good one, or a pool has good candidates, is not asked here. `verify` works out `ari`, `count_error` and
   `split_disk` again from the answer and the truth. It has no pool, so `best_ari` and `regret` can only be held against each
-  other, and by making the whole result again.
+  other, and by making the whole result again. The files of a run have no pool either. So for candidates from histories, and for all
+  learned scores, the choice was only made again by the same code. The trees and the greedy joins were not written a second time.
+- A tie goes to the first one. In 44 of the 130 choices that were worked out again, several candidates had the most mass.
+- Times cannot be done again. The machine had other work during the run, with a load of 3 to 29.
 - That the truth does not get into candidates or scores cannot be seen from the outside. It has to be read in `fragments.rs`.
-- The generator of a case is trusted. An error there would be the same for all ways.
+- The rule that makes a case is trusted. It was written twice, and gives the same clouds and tables. If the rule itself is a bad
+  one, that would be the same for all ways.

@@ -5,10 +5,11 @@
 //! cargo build --release -p iprob --example compile_exactly                       # some checks ask it
 //! cargo run --release -p iprob --example learning_partitions -- demo             # six points, five partitions
 //! cargo run --release -p iprob --example learning_partitions -- check            # every part against slower ways
-//! cargo run --release -p iprob --example learning_partitions -- pilot DIR        # small, into a new directory
-//! cargo run --release -p iprob --example learning_partitions -- run DIR          # everything, into a new directory
+//! cargo run --release -p iprob --example learning_partitions -- pilot DIR        # with the seeds of pilots, into a new directory
+//! cargo run --release -p iprob --example learning_partitions -- run DIR          # with the seeds that were kept back, into a new directory
 //! cargo run --release -p iprob --example learning_partitions -- verify DIR       # check a run
-//! cargo run --release -p iprob --example learning_partitions -- cases PART       # the cases of `pilot`, `train` or `confirm`
+//! cargo run --release -p iprob --example learning_partitions -- later DIR        # what was compared after the full run, into a new directory
+//! cargo run --release -p iprob --example learning_partitions -- cases PART       # the cases of `pilot`, `train`, `confirm` or `later`
 //! cargo run --release -p iprob --example learning_partitions -- one CASE WAY     # one case again, as JSON
 //! cargo run --release -p iprob --example learning_partitions -- replay FILE      # a problem with its answers
 //! ```
@@ -24,25 +25,14 @@
 //!
 //! `record.rs` has the names of cases and the formats, `bench.rs` runs them and `oracle.rs` checks.
 
-// Not all of these are built yet. The owner of a file takes its `allow` away once it is, so that
-// what nobody uses is found.
-#[allow(dead_code)]
 mod bench;
-#[allow(dead_code)]
 mod compiler;
-#[allow(dead_code)]
 mod family;
-#[allow(dead_code)]
 mod fragments;
-#[allow(dead_code)]
 mod inference;
-#[allow(dead_code)]
 mod observations;
-#[allow(dead_code)]
 mod oracle;
-#[allow(dead_code)]
 mod record;
-#[allow(dead_code)]
 mod search;
 
 // The files of the compiler, as they are. They call each other `crate::plan` and so on, so they
@@ -79,15 +69,15 @@ use record::{Ask, Case, MassOn, Problem, Record, FORMAT};
 use serde_json::json;
 use std::path::Path;
 
-const USAGE: &str = "say `demo`, `check`, `pilot DIR`, `run DIR`, `verify DIR`, `cases PART`, `one CASE WAY` or `replay FILE`";
+const USAGE: &str = "say `demo`, `check`, `pilot DIR`, `run DIR`, `later DIR`, `verify DIR`, `cases PART`, `one CASE WAY` or `replay FILE`";
 
 fn main() -> Outcome<()> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["demo"] => demo(),
         ["check"] => check(),
-        ["pilot", directory] => bench::run(Path::new(directory), true),
-        ["run", directory] => bench::run(Path::new(directory), false),
+        [part @ ("pilot" | "later"), directory] => bench::run(Path::new(directory), part),
+        ["run", directory] => bench::run(Path::new(directory), "confirm"),
         ["verify", directory] => oracle::verify(Path::new(directory)),
         ["cases", part] => {
             record::cases(part)?.iter().for_each(|id| println!("{id}"));
@@ -553,9 +543,10 @@ mod tests {
     #[test]
     fn a_part_that_is_not_there_does_not_say_that_it_worked() {
         let nowhere = Path::new("/nowhere/at/all");
-        assert!(bench::run(nowhere, false).is_err() || manifest_is_frozen());
+        assert!(bench::run(nowhere, "confirm").is_err() || manifest_is_frozen());
         assert!(oracle::verify(nowhere).is_err());
-        assert!(bench::measure("demo/six", "no such way").is_err() && bench::one("cloud/arms2/n500/s600", "greedy").is_err() || manifest_is_frozen());
+        assert!(bench::measure("demo/six", "no such way").is_err());
+        assert!(manifest_is_frozen() || bench::one("cloud/arms2/n500/s600", "greedy").is_err());
         bench::one("demo/six", "generated").unwrap();
     }
 

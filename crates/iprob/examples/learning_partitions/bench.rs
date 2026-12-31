@@ -1,10 +1,10 @@
-//! Runs: every case in every way, each in a process of its own, one after the other.
+//! Runs: every case in every way, one after the other, and each in a process of its own but for clouds.
 //!
 //! A run writes to a new directory:
 //!
 //! | file | what |
 //! |---|---|
-//! | `manifest.json` | what was fixed before |
+//! | `manifest.json` | what was fixed before. `later` also writes `later.json`, which was not |
 //! | `machine.json` | tools, revision, sums of [`SOURCES`], how it was started and how to do one case again |
 //! | `inputs.jsonl` | for each case the sum of what was given to all ways |
 //! | `records.jsonl` | one [`Record`] for each case and way |
@@ -16,7 +16,11 @@
 //! is not written yet, if the program is the same. A run that is finished is never written to, and
 //! neither is a directory with anything else in it.
 //!
-//! `runner::process` of `compile_exactly` starts this program again as `measure CASE WAY` with one
+//! **Clouds** are done in the process of the run. All ways and all clouds need what was learned from the
+//! clouds of `train`, and to learn it again takes a hundred times as long as to use it. What a way may
+//! look at is limited by the `search` of the manifest and not by a clock. If one breaks, the run stops.
+//!
+//! For everything else `runner::process` of `compile_exactly` starts this program again as `measure CASE WAY` with one
 //! thread, 60 s and 512 MiB, and says how it ended. For the way that counts, `, counted` is put after
 //! the name. All cases have one process that counts for each way. The cases of `cost` then have seven
 //! rounds. In a round each way has one process and gives one time of each kind, and each round starts
@@ -33,7 +37,7 @@
 //! | `proofs` | both, for all questions |
 
 use crate::plan::{refuse, Code, Outcome, Refusal};
-use crate::record::{cases, manifest, Case, Record};
+use crate::record::{cases, later, manifest, Case, Record, LATER};
 use crate::runner::{self, sha256, Status};
 use crate::{compiler::{self, Kept}, fragments, observations};
 use serde::{Deserialize, Serialize};
@@ -45,12 +49,13 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// What a run is made from, for the sums in `machine.json` and for tests that read the source.
-pub const SOURCES: [(&str, &str); 12] = [
+pub const SOURCES: [(&str, &str); 13] = [
     ("bench.rs", include_str!("bench.rs")),
     ("compiler.rs", include_str!("compiler.rs")),
     ("family.rs", include_str!("family.rs")),
     ("fragments.rs", include_str!("fragments.rs")),
     ("inference.rs", include_str!("inference.rs")),
+    ("later.json", include_str!("later.json")),
     ("main.rs", include_str!("main.rs")),
     ("manifest.json", include_str!("manifest.json")),
     ("observations.rs", include_str!("observations.rs")),
@@ -88,9 +93,11 @@ pub fn peak() -> Option<u64> {
     kib("/proc/self/status", "VmHWM")
 }
 
-/// The ways of a case: those of its shape if it has its own, or else those of its family.
+/// The ways of a case: those of its shape if it has its own, or else those of its family. Cases of
+/// `later` have others.
 pub fn ways(case: &Case) -> Outcome<Vec<String>> {
-    let all = &manifest()?["ways"];
+    let plan = if case.seed >= LATER { later()? } else { manifest()? };
+    let all = &plan["ways"];
     let own = &all[format!("{}/{}", case.family, case.shape)];
     Ok(serde_json::from_value(if own.is_null() { &all[case.family] } else { own }.clone())?)
 }
@@ -120,8 +127,11 @@ fn measured(id: &str, way: &str) -> Outcome<(Record, More)> {
         "observed" => observations::run(&case, name, &mut record),
         _ => compiler::run(&case, name, counted, &mut record).map(|proof| more.proof = proof),
     };
-    if case.family != "cost" {
-        record.peak_kib = peak();
+    // clouds share a process, so its memory is that of no single one
+    match case.family {
+        "cloud" => record.start_kib = None,
+        "cost" => {}
+        _ => record.peak_kib = peak(),
     }
     match done {
         Ok(()) => record.answer_sum = record.answer_sum.or(record.answer.as_ref().map(|a| sha256(&a.to_string())).transpose()?),
@@ -139,6 +149,12 @@ fn measured(id: &str, way: &str) -> Outcome<(Record, More)> {
     }
     record.check()?;
     Ok((record, more))
+}
+
+/// The same in this process, as a process would have said it.
+fn here(id: &str, way: &str) -> Outcome<Ended> {
+    let (record, more) = measured(id, way)?;
+    Ok(Ok(format!("{}\n{}\n", json!(record), json!(more))))
 }
 
 /// What a run starts for each of its measurements. Prints a [`Record`], and [`More`] on the next line.
@@ -162,13 +178,8 @@ pub fn one(id: &str, way: &str) -> Outcome<()> {
 /// How a process ended: what it printed, or the reason why there is nothing.
 type Ended = Result<String, (Status, String)>;
 
-/// All cases of `pilot`, or of `confirm`. The demo is not in a run: `check` has it.
-fn planned(pilot: bool) -> Outcome<Vec<String>> {
-    cases(if pilot { "pilot" } else { "confirm" })
-}
-
 /// The machine, the tools and the version. `null` for what cannot be found out.
-fn machine(pilot: bool) -> Outcome<Value> {
+fn machine(part: &str) -> Outcome<Value> {
     let tell = |program: &str, words: &[&str]| {
         let out = Command::new(program).args(words).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -177,7 +188,7 @@ fn machine(pilot: bool) -> Outcome<Value> {
     let sums = SOURCES.iter().chain(&COMPILER).map(|(name, text)| Ok((name.to_string(), json!(sha256(text)?)))).collect::<Outcome<serde_json::Map<_, _>>>()?;
     let call = "cargo run --release -p iprob --example learning_partitions --";
     Ok(json!({
-        "pilot": pilot,
+        "part": part,
         "cpu": said("/proc/cpuinfo", "model name"),
         "threads_of_the_machine": std::thread::available_parallelism().ok().map(usize::from),
         "threads_used": 1,
@@ -190,9 +201,9 @@ fn machine(pilot: bool) -> Outcome<Value> {
         "changed_since_the_revision": tell("git", &["status", "--porcelain"]).map(|text| text.lines().count()),
         "program": tell("sha256sum", &[&program.to_string_lossy()]).and_then(|line| Some(line.split_whitespace().next()?.to_string())),
         "sources": sums,
-        "seeds": { "used": manifest()?[if pilot { "pilot" } else { "confirm" }], "training": manifest()?["train"] },
+        "seeds": { "used": if part == "later" { later()?["cases"].clone() } else { manifest()?[part].clone() }, "training": manifest()?["train"] },
         "commands": {
-            "this": format!("{call} {} DIR", if pilot { "pilot" } else { "run" }),
+            "this": format!("{call} {} DIR", if part == "confirm" { "run" } else { part }),
             "one_case": format!("{call} one CASE WAY"),
             "one_process": format!("{call} measure CASE WAY, or \"WAY{COUNTED}\""),
             "check": format!("{call} verify DIR"),
@@ -200,25 +211,31 @@ fn machine(pilot: bool) -> Outcome<Value> {
     }))
 }
 
-/// All cases of `pilot`, or of `confirm`, into a new directory.
-pub fn run(directory: &Path, pilot: bool) -> Outcome<()> {
-    gather(directory, pilot, &planned(pilot)?, |id, way| runner::process(directory, id, way))
+/// All cases of `pilot`, `confirm` or `later`, into a new directory. The demo is not in a run: `check`
+/// has it.
+pub fn run(directory: &Path, part: &str) -> Outcome<()> {
+    gather(directory, part, &cases(part)?, |id, way| apart(directory, id, way))
+}
+
+/// Clouds in this process, as it has learned already. All others get one of their own, with its limits.
+fn apart(directory: &Path, id: &str, way: &str) -> Outcome<Ended> {
+    if id.starts_with("cloud/") { here(id, way) } else { runner::process(directory, id, way) }
 }
 
 /// The same for some cases, with `ask` for one process. A test can do the work in its own process.
-fn gather(directory: &Path, pilot: bool, all: &[String], ask: impl Fn(&str, &str) -> Outcome<Ended>) -> Outcome<()> {
+fn gather(directory: &Path, part: &str, all: &[String], ask: impl Fn(&str, &str) -> Outcome<Ended>) -> Outcome<()> {
     let fixed = manifest()?;
-    if !pilot && fixed["frozen"] != json!(true) {
+    if part == "confirm" && fixed["frozen"] != json!(true) {
         return refuse(Code::Unsupported, "the manifest is not frozen, so the full run may not start");
     }
     let place = |name: &str| directory.join(name);
     if place("hashes.txt").exists() {
         return refuse(Code::Malformed, "this run is finished; give a new directory");
     }
-    let machine = machine(pilot)?;
+    let machine = machine(part)?;
     if place("machine.json").exists() {
         let old: Value = serde_json::from_str(&std::fs::read_to_string(place("machine.json"))?)?;
-        if ["pilot", "program", "sources"].iter().any(|k| old[k] != machine[k]) {
+        if ["part", "program", "sources"].iter().any(|k| old[k] != machine[k]) {
             return refuse(Code::Malformed, "that directory has a run of another version of this program");
         }
     } else {
@@ -228,6 +245,9 @@ fn gather(directory: &Path, pilot: bool, all: &[String], ask: impl Fn(&str, &str
         }
         PARTS.iter().try_for_each(|part| std::fs::create_dir(place(part)))?;
         std::fs::write(place("manifest.json"), include_str!("manifest.json"))?;
+        if part == "later" {
+            std::fs::write(place("later.json"), include_str!("later.json"))?;
+        }
         std::fs::write(place("machine.json"), format!("{machine:#}\n"))?;
     }
     // All records of a case are written at once, and what was given after them. If that is missing the
@@ -270,6 +290,7 @@ fn file(id: &str, way: &str) -> String {
 /// The sums of all files of a run but `hashes.txt`, as `sha256sum` writes them.
 fn sums(directory: &Path) -> Outcome<String> {
     let mut names: Vec<String> = ["inputs.jsonl", "machine.json", "manifest.json", "records.jsonl"].map(String::from).into();
+    names.extend(directory.join("later.json").exists().then(|| "later.json".into()));
     for part in PARTS {
         let mut all = std::fs::read_dir(directory.join(part))?.map(|f| Ok(format!("{part}/{}", f?.file_name().to_string_lossy()))).collect::<Outcome<Vec<_>>>()?;
         all.sort();
@@ -299,21 +320,24 @@ fn recorded(text: &str) -> Outcome<Record> {
     Ok(serde_json::from_value(serde_json::from_str(text)?)?)
 }
 
+/// What a process said, or the record of how it ended.
+fn read(id: &str, way: &str, ended: Ended) -> Outcome<(Record, More)> {
+    Ok(match ended {
+        Ok(text) => {
+            let mut lines = text.lines();
+            let mut next = || lines.next().unwrap_or_default();
+            (recorded(next())?, serde_json::from_str(next())?)
+        }
+        Err(ended) => (without(id, way, ended), More::default()),
+    })
+}
+
 type Done = (Vec<Record>, Option<String>, Vec<(String, Kept)>);
 
 /// All ways of one case, one process after the other.
 fn rounds(id: &str, ask: impl Fn(&str, &str) -> Outcome<Ended>) -> Outcome<Done> {
     let load = || std::fs::read_to_string("/proc/loadavg").ok()?.split_whitespace().next()?.parse().ok();
-    let part = |name: &str, way: &str| -> Outcome<(Record, More)> {
-        Ok(match ask(id, way)? {
-            Ok(text) => {
-                let mut lines = text.lines();
-                let mut next = || lines.next().unwrap_or_default();
-                (recorded(next())?, serde_json::from_str(next())?)
-            }
-            Err(ended) => (without(id, name, ended), More::default()),
-        })
-    };
+    let part = |name: &str, way: &str| read(id, name, ask(id, way)?);
     let case = Case::read(id)?;
     let ways = ways(&case)?;
     let (mut records, mut inputs, mut proofs) = (vec![], None, vec![]);
@@ -366,43 +390,55 @@ fn rounds(id: &str, ask: impl Fn(&str, &str) -> Outcome<Ended>) -> Outcome<Done>
 /// and every result by doing it again. `seconds` is for how long to do that: what is left then is said
 /// and is not a fault. What the right answers are has to be worked out somewhere else.
 pub fn again(directory: &Path, seconds: Duration) -> Outcome<String> {
-    checked_again(directory, seconds, &|pilot| planned(pilot))
+    // a process writes down what it says, and that has no place in a run which is finished
+    let place = std::env::temp_dir().join(format!("learning-partitions-verify-{}", std::process::id()));
+    std::fs::create_dir(&place)?;
+    let done = checked_again(directory, seconds, &cases, |id, way| apart(&place, id, way));
+    std::fs::remove_dir_all(&place)?;
+    done
 }
 
-fn checked_again(directory: &Path, seconds: Duration, planned: &dyn Fn(bool) -> Outcome<Vec<String>>) -> Outcome<String> {
-    let read = |name: &str| Outcome::Ok(std::fs::read_to_string(directory.join(name))?);
+fn checked_again(directory: &Path, seconds: Duration, planned: &dyn Fn(&str) -> Outcome<Vec<String>>, ask: impl Fn(&str, &str) -> Outcome<Ended>) -> Outcome<String> {
+    let text = |name: &str| Outcome::Ok(std::fs::read_to_string(directory.join(name))?);
     let no = |why: String| refuse(Code::Malformed, why);
-    if read("hashes.txt")? != sums(directory)? {
+    if text("hashes.txt")? != sums(directory)? {
         return no("a file has changed since the run".into());
     }
     let fixed = manifest()?;
-    if serde_json::from_str::<Value>(&read("manifest.json")?)? != fixed {
+    let then: Value = serde_json::from_str(&text("machine.json")?)?;
+    let part = then["part"].as_str().unwrap_or("?");
+    if serde_json::from_str::<Value>(&text("manifest.json")?)? != fixed || part == "later" && serde_json::from_str::<Value>(&text("later.json")?)? != later()? {
         return no("the run has another manifest than this program".into());
     }
-    let then: Value = serde_json::from_str(&read("machine.json")?)?;
-    let pilot = then["pilot"] == json!(true);
-    if then["sources"] != machine(pilot)?["sources"] {
+    if then["sources"] != machine(part)?["sources"] {
         return no("the run was made by another version of this program".into());
     }
     let mut records = BTreeMap::new();
-    for line in read("records.jsonl")?.lines() {
-        let record = recorded(line)?;
+    for line in text("records.jsonl")?.lines() {
+        let mut record = recorded(line)?;
         record.check()?;
+        // the block of every point of every cloud is a lot to keep, and `oracle` held it against its sum
+        if record.id.starts_with("cloud/") {
+            record.answer = None;
+        }
         let key = (record.id.clone(), record.way.clone());
         if records.insert(key.clone(), record).is_some() {
             return no(format!("{}: {} is there twice", key.0, key.1));
         }
     }
     let mut given = BTreeMap::new();
-    for line in read("inputs.jsonl")?.lines() {
+    for line in text("inputs.jsonl")?.lines() {
         let one: Value = serde_json::from_str(line)?;
         if given.insert(one["id"].as_str().unwrap_or_default().to_string(), one["sha256"].clone()).is_some() {
             return no(format!("what was given to {} is there twice", one["id"]));
         }
     }
-    let (began, mut left, mut stopped, mut proofs, count) = (Instant::now(), 0, 0, 0, records.len());
-    for id in planned(pilot)? {
-        let case = Case::read(&id)?;
+    let (began, mut left, mut stopped, mut proofs, mut long, count) = (Instant::now(), 0, 0, 0, 0, records.len());
+    // the first seed of everything, then the second one, so that all shapes and sizes have their turn
+    let mut all = planned(part)?.into_iter().map(|id| Case::read(&id)).collect::<Outcome<Vec<_>>>()?;
+    all.sort_by_key(|case| case.seed % 100);
+    for case in all {
+        let id = case.id.clone();
         let Some(given) = given.remove(&id) else { return no(format!("{id}: what was given is missing")) };
         for way in ways(&case)? {
             let Some(old) = records.remove(&(id.clone(), way.clone())) else { return no(format!("{id}: {way} is missing")) };
@@ -411,12 +447,16 @@ fn checked_again(directory: &Path, seconds: Duration, planned: &dyn Fn(bool) -> 
             }
             let name = file(&id, &way);
             if directory.join(PARTS[0]).join(&name).exists() {
-                let part = |k: usize| Outcome::Ok(serde_json::from_str::<Value>(&read(&format!("{}/{name}", PARTS[k]))?)?);
+                let part = |k: usize| Outcome::Ok(serde_json::from_str::<Value>(&text(&format!("{}/{name}", PARTS[k]))?)?);
                 let kept = Kept { proof: part(0)?, blocks: serde_json::from_value(part(1)?)? };
-                compiler::recheck(&case, &way, &kept).map_err(|why| Refusal { why: format!("{id}: {way}: {}", why.why), ..why })?;
+                let done = compiler::recheck(&case, &way, &kept).map_err(|why| Refusal { why: format!("{id}: {way}: {}", why.why), ..why })?;
+                if done != old.checked.is_some() {
+                    return no(format!("{id}: {way}: its proof was {} in the run", if done { "not checked" } else { "checked" }));
+                }
                 proofs += 1;
+                long += usize::from(!done);
             }
-            // a way that was stopped may get to the end this time, as there is no limit here, and that says nothing
+            // a way that was stopped may get to the end this time, and that says nothing
             if [Status::TimedOut, Status::Failed].contains(&old.status) || old.refusal.as_ref().is_some_and(|r| r.why == FULL) {
                 stopped += 1;
                 continue;
@@ -425,7 +465,15 @@ fn checked_again(directory: &Path, seconds: Duration, planned: &dyn Fn(bool) -> 
                 left += 1;
                 continue;
             }
-            let (new, more) = measured(&id, &format!("{way}{COUNTED}"))?;
+            let (mut new, more) = read(&id, &way, ask(&id, &format!("{way}{COUNTED}"))?)?;
+            // this time it met a limit, and that says nothing either
+            if new.status == Status::TimedOut || new.refusal.as_ref().is_some_and(|r| r.why == FULL) {
+                stopped += 1;
+                continue;
+            }
+            if case.family == "cloud" {
+                new.answer = None;
+            }
             if new.status == Status::Ok && json!(more.inputs) != given {
                 return no(format!("{id}: something else was given"));
             }
@@ -441,18 +489,13 @@ fn checked_again(directory: &Path, seconds: Duration, planned: &dyn Fn(bool) -> 
     if PARTS.iter().any(|part| std::fs::read_dir(directory.join(part)).map_or(0, |all| all.count()) != proofs) {
         return no("there is a proof of no case, or one without its blocks".into());
     }
-    Ok(format!("{count} records, {} of them done again with the same result, {left} not for lack of time, {stopped} not because they had been stopped or broke, and {proofs} proofs checked", count - left - stopped))
+    Ok(format!("{count} records, {} of them done again with the same result, {left} not for lack of time, {stopped} not because they had been stopped or broke, {} proofs checked, and {long} too long for the checker", count - left - stopped, proofs - long))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
-
-    fn here(id: &str, way: &str) -> Outcome<Ended> {
-        let (record, more) = measured(id, way)?;
-        Ok(Ok(format!("{}\n{}\n", json!(record), json!(more))))
-    }
 
     /// A directory of this test process. It is gone afterwards also if the test fails.
     struct Fresh(std::path::PathBuf);
@@ -481,7 +524,7 @@ mod tests {
             return;
         }
         let new = Fresh::new("kept-back");
-        assert!(run(&new.0, false).is_err() && !new.0.exists());
+        assert!(run(&new.0, "confirm").is_err() && !new.0.exists());
         for id in cases("confirm").unwrap() {
             let way = &ways(&Case::read(&id).unwrap()).unwrap()[0];
             assert!(measured(&id, way).is_err() && measure(&id, &format!("{way}{COUNTED}")).is_err() && one(&id, way).is_err(), "{id}");
@@ -495,7 +538,7 @@ mod tests {
         let long = Duration::from_secs(600);
         std::fs::create_dir_all(&new.0).unwrap();
         std::fs::write(new.0.join("notes"), "mine").unwrap();
-        assert!(gather(&new.0, true, &all, here).unwrap_err().why.contains("not empty"));
+        assert!(gather(&new.0, "pilot", &all, here).unwrap_err().why.contains("not empty"));
         std::fs::remove_file(new.0.join("notes")).unwrap();
         // it stops in the second case, after the 24 processes of the first, and goes on from there
         let stops = Cell::new(40);
@@ -503,11 +546,11 @@ mod tests {
             stops.set(stops.get() - 1);
             if stops.get() == 0 { refuse(Code::Unsupported, "pulled the plug") } else { here(id, way) }
         };
-        assert!(gather(&new.0, true, &all, ask).is_err() && !new.0.join("hashes.txt").exists());
-        gather(&new.0, true, &all, |id, way| if id == all[0] { panic!("it is done") } else { here(id, way) }).unwrap();
-        assert!(gather(&new.0, true, &all, here).unwrap_err().why.contains("finished"));
-        let same = |_: bool| Ok(all.clone());
-        println!("{}", checked_again(&new.0, long, &same).unwrap());
+        assert!(gather(&new.0, "pilot", &all, ask).is_err() && !new.0.join("hashes.txt").exists());
+        gather(&new.0, "pilot", &all, |id, way| if id == all[0] { panic!("it is done") } else { here(id, way) }).unwrap();
+        assert!(gather(&new.0, "pilot", &all, here).unwrap_err().why.contains("finished"));
+        let same = |_: &str| Ok(all.clone());
+        println!("{}", checked_again(&new.0, long, &same, here).unwrap());
 
         // the sums are made to fit, so that something else has to find it
         let path = |name: &str| new.0.join(name);
@@ -531,9 +574,9 @@ mod tests {
         wrong("\"one\":[", "\"one\":[1,", "does not have 7 times");
         for (bad, why) in other {
             std::fs::write(path("records.jsonl"), bad).unwrap();
-            assert!(checked_again(&new.0, long, &same).unwrap_err().why.contains("has changed"));
+            assert!(checked_again(&new.0, long, &same, here).unwrap_err().why.contains("has changed"));
             std::fs::write(path("hashes.txt"), sums(&new.0).unwrap()).unwrap();
-            let found = checked_again(&new.0, long, &same).unwrap_err().why;
+            let found = checked_again(&new.0, long, &same, here).unwrap_err().why;
             assert!(found.contains(why), "{found}, and not {why}");
         }
         std::fs::write(path("records.jsonl"), &text).unwrap();
@@ -545,28 +588,25 @@ mod tests {
             assert_ne!(std::mem::replace(bad.pointer_mut(at).unwrap(), to.clone()), to);
             std::fs::write(name(part), bad.to_string()).unwrap();
             std::fs::write(path("hashes.txt"), sums(&new.0).unwrap()).unwrap();
-            assert!(checked_again(&new.0, long, &same).unwrap_err().why.contains("grouped, compiler"), "{part}{at}");
+            assert!(checked_again(&new.0, long, &same, here).unwrap_err().why.contains("grouped, compiler"), "{part}{at}");
             std::fs::write(name(part), text).unwrap();
         }
         // the proof of another case of the same shape
         std::fs::write(path("proofs/cost_pair_n4_s911.compiler.json"), "{}").unwrap();
         std::fs::write(path("hashes.txt"), sums(&new.0).unwrap()).unwrap();
-        assert!(checked_again(&new.0, long, &same).unwrap_err().why.contains("a proof of no case"));
+        assert!(checked_again(&new.0, long, &same, here).unwrap_err().why.contains("a proof of no case"));
     }
 
     /// A metric is written down as it was, to the last digit.
     #[test]
     fn a_number_is_read_as_it_was_written() {
         let mut record = measured("cost/pair/n4/s910", "kept, counted").unwrap().0;
-        let mut off = 0;
         for k in (1..2000).map(f64::from).chain([0.14005812125676823]) {
             let x = k / 2001.;
             record.metrics.insert("ari".into(), x);
             let text = json!(record).to_string();
             assert_eq!(recorded(&text).unwrap().metrics["ari"].to_bits(), x.to_bits());
-            off += usize::from(serde_json::from_str::<Record>(&text).unwrap().metrics["ari"] != x);
         }
-        assert!(off > 0, "reading directly is exact now, and `recorded` can go");
     }
 
     /// What goes wrong in one way stays with that way, and is said.

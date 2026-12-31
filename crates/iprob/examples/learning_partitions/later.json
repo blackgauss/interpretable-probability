@@ -1,0 +1,52 @@
+{
+  "about": "Compared after the full run was seen, on fresh seeds from 3000 on. None of this was fixed before, and it decides no gate. It can only show that something which passed does not hold.",
+  "cases": {
+    "cloud": {
+      "shapes": ["arms1", "arms2", "arms3", "arms4", "arms5", "arms2-noisy", "arms3-noisy", "arms2-gap", "arms3-gap", "rings", "rings3", "moons", "disk"],
+      "sizes": [500],
+      "seeds": { "from": 3000, "count": 10 }
+    },
+    "cost": { "shapes": ["observed", "repeated", "sparse"], "sizes": [7, 8, 9], "seeds": { "from": 3000, "count": 4 } }
+  },
+  "taught on": {
+    "four and five arms": { "cloud": { "shapes": ["arms4", "arms5"], "sizes": [500], "seeds": { "from": 1000, "count": 5 } } },
+    "one group too": { "cloud": { "shapes": ["arms2", "arms3", "arms1", "disk"], "sizes": [500], "seeds": { "from": 1000, "count": 5 } } }
+  },
+  "ways": {
+    "cloud": [
+      "greedy",
+      "relations on histories", "relations at the learned count on histories", "learned on histories", "learned without count on histories",
+      "learned on histories, 1 other", "learned on histories, 3 others", "learned on histories, 10 others", "learned on histories, 30 others", "learned without count on histories, 1 other",
+      "learned on one history", "learned without count on one history",
+      "relations on coarsenings", "relations on coarsenings, last of a tie", "held out on coarsenings", "held out on coarsenings, last of a tie", "learned on coarsenings",
+      "learned on histories, taught on four and five arms", "learned on histories, taught on one group too", "learned without count on histories, taught on one group too"
+    ],
+    "cost/observed": ["indexed", "kept", "grouped", "grouped, indexed", "merged by hand", "one pass"],
+    "cost/repeated": ["indexed", "kept", "grouped", "grouped, indexed", "merged by hand"],
+    "cost/sparse": ["indexed", "generated", "generated, indexed", "pairs as bits"]
+  },
+  "questions": [
+    { "ask": "Does taking joins back help, or do more candidates? All ways have the same limits, but not the same number of candidates: see the table above.", "pairs": [
+      ["learned on histories, 1 other", "learned on one history"], ["learned on histories, 3 others", "learned on one history"], ["learned on histories, 10 others", "learned on one history"],
+      ["learned on histories, 30 others", "learned on one history"], ["learned on histories", "learned on one history"], ["learned on histories", "learned on histories, 10 others"],
+      ["learned without count on histories, 1 other", "learned without count on one history"], ["learned without count on histories", "learned without count on one history"]
+    ] },
+    { "ask": "How much of the gain is the number of groups alone? The rival takes that number from the learned choice, and then the best `relations`.", "pairs": [
+      ["learned on histories", "relations on histories"], ["relations at the learned count on histories", "relations on histories"], ["learned on histories", "relations at the learned count on histories"]
+    ] },
+    { "ask": "Was `relations` on coarsenings beaten because of its ties? The single block comes first among equals, and all fragments of the greedy partition apart come last.", "pairs": [
+      ["learned on coarsenings", "relations on coarsenings"], ["learned on coarsenings", "relations on coarsenings, last of a tie"], ["learned on coarsenings", "held out on coarsenings"], ["learned on coarsenings", "held out on coarsenings, last of a tie"]
+    ] },
+    { "ask": "Does it depend on the numbers of groups that were taught?", "pairs": [
+      ["learned on histories, taught on four and five arms", "relations on histories"], ["learned on histories, taught on four and five arms", "greedy"], ["learned on histories, taught on four and five arms", "learned on histories"]
+    ] },
+    { "ask": "Can one group be learned if it is taught? The same two shapes are in the test.", "pairs": [
+      ["learned on histories, taught on one group too", "relations on histories"], ["learned on histories, taught on one group too", "learned on histories"], ["learned without count on histories, taught on one group too", "learned without count on histories"]
+    ] }
+  ],
+  "rivals": [
+    { "gate": "fewer states", "shapes": ["observed", "repeated"], "rivals": ["one pass", "merged by hand"] },
+    { "gate": "fewer states, by arrows", "shapes": ["observed", "repeated"], "rivals": ["one pass", "merged by hand"] },
+    { "gate": "generate, by numbers", "shapes": ["sparse"], "rivals": ["pairs as bits"] }
+  ]
+}

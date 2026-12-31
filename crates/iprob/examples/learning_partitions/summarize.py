@@ -2,9 +2,17 @@
 """Tables and the decision gates from a run of `learning_partitions`.
 
     python3 summarize.py DIRECTORY
+    python3 summarize.py --pack DIRECTORY OUT [FAMILY ...]
+    python3 summarize.py --same DIRECTORY OTHER
 
-DIRECTORY is what `run` or `pilot` wrote. Nothing is taken from anywhere else, not even the
+DIRECTORY is what `run`, `pilot` or `later` wrote. Nothing is taken from anywhere else, not even the
 criteria, which are in its `manifest.json`. Only the standard library is used.
+
+`--pack` makes a small directory with what the tables need, of all cases or of some families. It gives the
+same page. The manifest stays where it is, two directories up, and its sum has to be that of the run.
+`--same` compares two runs in everything but times, memory and load.
+
+What `later` wrote was compared after the full run. It gets a page of its own, and decides no gate.
 
 A cloud is one unit. Two ways are compared on the same clouds, and an interval comes from drawing
 clouds again within each shape and size. A time is the median of seven rounds. A total is getting
@@ -17,6 +25,7 @@ listed. `verify` does every case again, which this does not.
 
 import hashlib
 import json
+import lzma
 import math
 import random
 import re
@@ -24,16 +33,19 @@ import sys
 from collections import Counter, defaultdict
 from fractions import Fraction
 from pathlib import Path
-from statistics import fmean as mean, median, stdev
+from statistics import fmean as mean, median
 
 FASTER, SLOWER, CLOSE = "faster", "slower", "not shown"
 PASSED, FAILED, BLIND, UNKNOWN = "passed", "not passed", "blind", "unknown"
+PACKED = "records.json.xz"
 
 
 # ---------------------------------------------------------------- reading
 
 def read(directory):
     """The files of a run, and what is wrong with them."""
+    if (directory / PACKED).exists():
+        return unpack(directory)
     faults, sums = [], directory / "hashes.txt"
     if not sums.exists():
         faults.append("the run is not finished: there is no `hashes.txt`")
@@ -45,6 +57,8 @@ def read(directory):
         faults += [f"`{name}` has changed since the run" for name in sorted(there & set(listed))
                    if hashlib.sha256((directory / name).read_bytes()).hexdigest() != listed[name]]
     manifest, machine = (json.loads((directory / name).read_text()) for name in ("manifest.json", "machine.json"))
+    if (directory / "later.json").exists():
+        manifest["later"] = json.loads((directory / "later.json").read_text())
     records = {}
     for k, line in enumerate((directory / "records.jsonl").read_text().splitlines(), 1):
         try:
@@ -55,20 +69,94 @@ def read(directory):
             continue
         if key in records:
             faults.append(f"{key[0]}: {key[1]}: there twice")
+        # so many digits as a packed run has. The times of clouds were taken once, and are in no gate
+        record["metrics"] = {name: round(x, 6) for name, x in record["metrics"].items()}
+        if record["id"].startswith("cloud/"):
+            record["times"] = {name: [int(float(f"{ns:.2e}")) for ns in all] for name, all in record["times"].items()}
         records[key] = record
     return manifest, machine, records, faults
 
 
-def planned(manifest, pilot):
+# ---------------------------------------------------------------- a small copy
+
+KEPT = ("status", "refusal", "weights", "checked", "compared_with", "left_out", "answer_sum", "start_kib", "peak_kib", "load")
+NAMED = ("counts", "metrics", "times")
+
+
+def pack(directory, out, *families):
+    """What the tables need: one list for each field, as equal things next to each other take little room."""
+    _, machine, records, faults = read(directory)
+    if faults:
+        sys.exit("a run with faults is not packed: " + faults[0])
+    keys = [key for key in records if not families or key[0].split("/")[0] in families]
+    rows = [records[key] for key in keys]
+    # what the sums are for is only whether two of them are equal
+    small = lambda name, value: value[:8] if name == "answer_sum" and value else value
+    fields = {name: [small(name, row[name]) for row in rows] for name in KEPT}
+    for kind in NAMED:
+        for name in sorted({name for row in rows for name in row[kind]}):
+            fields[f"{kind}.{name}"] = [row[kind].get(name) for row in rows]
+    cases, ways = (list(dict.fromkeys(key[k] for key in keys)) for k in (0, 1))
+    places = [[cases.index(case) for case, _ in keys], [ways.index(way) for _, way in keys]]
+    text = json.dumps({"families": families, "cases": cases, "ways": ways, "places": places, "fields": fields}, separators=(",", ":"))
+    out.mkdir(parents=True)
+    (out / PACKED).write_bytes(lzma.compress(text.encode(), preset=9 | lzma.PRESET_EXTREME))
+    (out / "machine.json").write_text((directory / "machine.json").read_text())
+    whole = [line for line in (directory / "hashes.txt").read_text().splitlines() if "/" not in line]
+    (out / "hashes_of_the_run.txt").write_text("\n".join(whole) + "\n")
+    own = [f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}" for name in ("hashes_of_the_run.txt", "machine.json", PACKED)]
+    (out / "hashes.txt").write_text("\n".join(own) + "\n")
+
+
+def unpack(directory):
+    faults = [f"`{name}` has changed" for total, name in (line.split("  ", 1) for line in (directory / "hashes.txt").read_text().splitlines())
+              if hashlib.sha256((directory / name).read_bytes()).hexdigest() != total]
+    machine, plans = json.loads((directory / "machine.json").read_text()), []
+    for name in ("manifest.json", "later.json"):
+        text = (directory.resolve().parent.parent / name).read_bytes()
+        if machine.get("part") == "later" or name == "manifest.json":
+            plans.append(json.loads(text))
+            if hashlib.sha256(text).hexdigest() != machine["sources"][name]:
+                faults.append(f"`{name}` is not that of the run")
+    manifest = {**plans[0], **({"later": plans[1]} if len(plans) > 1 else {})}
+    packed = json.loads(lzma.decompress((directory / PACKED).read_bytes()))
+    manifest["only"] = packed["families"]
+    records = {}
+    for k, (case, way) in enumerate(zip(*packed["places"])):
+        record = {"id": packed["cases"][case], "way": packed["ways"][way], **{kind: {} for kind in NAMED}}
+        for name, column in packed["fields"].items():
+            kind, _, inner = name.partition(".")
+            if not inner:
+                record[name] = column[k]
+            elif column[k] is not None:
+                record[kind][inner] = column[k]
+        records[record["id"], record["way"]] = record
+    return manifest, machine, records, faults
+
+
+def same(one, other):
+    """How many records of two runs are equal in everything but times, memory and load."""
+    (_, _, a, _), (_, _, b, _) = read(one), read(other)
+    both = [key for key in a if key in b]
+    fields = [name for name in (*KEPT, *NAMED) if name not in ("start_kib", "peak_kib", "load", "times", "left_out")]
+    cut = lambda name, value: value[:8] if name == "answer_sum" and value else value
+    off = [f"{key[0]}: {key[1]}" for key in both if any(cut(name, a[key][name]) != cut(name, b[key][name]) for name in fields)]
+    print(f"{len(both)} records are in both, {len(a) - len(both)} only in the first and {len(b) - len(both)} only in the second. {len(off)} differ{': ' * bool(off)}{some(off)}.")
+    return 1 if off or not both else 0
+
+
+def planned(manifest, part):
     """All cases, each with its family, shape and size, and the ways that it should have."""
-    ways = manifest["ways"]
+    plan, ways = (manifest["later"]["cases"], manifest["later"]["ways"]) if part == "later" else (manifest[part], manifest["ways"])
     out = {}
-    for family, some in manifest["pilot" if pilot else "confirm"].items():
+    for family, some in plan.items():
+        if manifest.get("only") and family not in manifest["only"]:
+            continue
         first = some["seeds"]["from"]
         for shape in some["shapes"]:
             for size in some["sizes"]:
                 for seed in range(first, first + some["seeds"]["count"]):
-                    out[f"{family}/{shape}/n{size}/s{seed}"] = family, shape, size, ways.get(f"{family}/{shape}", ways[family])
+                    out[f"{family}/{shape}/n{size}/s{seed}"] = family, shape, size, ways.get(f"{family}/{shape}") or ways[family]
     return out
 
 
@@ -101,7 +189,8 @@ def table(head, rows):
 
 def short(ns):
     for size, unit in ((1e9, "s"), (1e6, "ms"), (1e3, "us")):
-        if ns >= size:
+        # 999.9 us is 1 ms with three digits
+        if ns >= 0.9995 * size:
             return f"{ns / size:.3g} {unit}"
     return f"{ns:.0f} ns"
 
@@ -163,19 +252,43 @@ class Clouds:
         said = f"{at:+.3f} ({low:+.3f} to {high:+.3f}), {len(all)} clouds: {sum(d > 0 for d in all)} better, {sum(d < 0 for d in all)} worse"
         if gone:
             return UNKNOWN, f"{said}; {len(gone)} clouds have no result, such as {gone[0]}"
+        return self.verdict(at, low, high), said
+
+    def verdict(self, at, low, high):
         if low > 0 and at >= self.rules["least_gain"]:
-            return PASSED, said
+            return PASSED
         # it could be as large as what matters, and could be nothing
-        if low <= 0 and high > self.rules["matters"]:
-            return BLIND, said
-        return FAILED, said
+        return BLIND if low <= 0 and high > self.rules["matters"] else FAILED
+
+    def by_seed(self):
+        """All lines of the gates again, with other draws. The clouds of one shape and seed have the same first
+        points at every size, so here they are drawn together."""
+        rows, other = [], 0
+        for gate in self.rules["gates"].values():
+            for part in gate.get("parts", ()):
+                clouds = self.part(part)
+                for old in gate["rivals"]:
+                    parts, seeds = self.differences(clouds, gate["new"], old)[0], defaultdict(list)
+                    for (shape, _), one in parts.items():
+                        seeds[shape].append(one)
+                    if not parts or len({len(one) for one in parts.values()}) > 1:
+                        continue
+                    first, again = self.interval(parts), self.interval({shape: [mean(of) for of in zip(*lists)] for shape, lists in seeds.items()})
+                    before, after = self.verdict(*first), self.verdict(*again)
+                    other += before != after
+                    rows.append([f"`{gate['new']}` against `{old}`, {part}", "{:+.3f}".format(first[0]), "{:+.3f} to {:+.3f}".format(*first[1:]), "{:+.3f} to {:+.3f}".format(*again[1:]), before, after])
+        print("### Not part of the gates: whole seeds drawn at once\n\nThe 350 points of a shape and seed are among its 500, and those among its 800. "
+              f"So the clouds of one seed are not separate evidence. Here they are drawn together. {other} of {len(rows)} verdicts would be another one.\n")
+        table(["what", "ARI gained", "interval of the gate", "interval by seeds", "verdict of the gate", "verdict by seeds"], rows)
 
     def needed(self, clouds, new, old):
-        """How many clouds show a gain that matters in 4 of 5 runs, if they vary as these did."""
-        all = [d for one in self.differences(clouds, new, old)[0].values() for d in one]
-        if len(all) < 2:
+        """How many clouds show a gain that matters in 4 of 5 runs, if they vary as these did within a shape and
+        size. The interval draws within those too."""
+        parts = [one for one in self.differences(clouds, new, old)[0].values() if len(one) > 1]
+        if not parts:
             return "-"
-        return max(2, math.ceil(7.85 * (stdev(all) / self.rules["matters"]) ** 2))
+        square = sum((d - mean(one)) ** 2 for one in parts for d in one) / sum(len(one) - 1 for one in parts)
+        return max(2, math.ceil(7.85 * square / self.rules["matters"] ** 2))
 
     def split(self, way):
         """How often a cloud with one group is split."""
@@ -195,7 +308,7 @@ class Clouds:
     def gate(self, name):
         """One gate of the manifest. All its lines have to pass."""
         gate, rows = self.rules["gates"][name], []
-        for part in gate["parts"]:
+        for part in gate.get("parts", ()):
             clouds = self.part(part)
             for old in gate["rivals"]:
                 rows.append((f"`{gate['new']}` against `{old}`, {part}", *self.against(clouds, gate["new"], old), self.needed(clouds, gate["new"], old)))
@@ -203,11 +316,27 @@ class Clouds:
             rows.append((f"`{gate['new']}` on clouds with one group", *self.split(gate["new"]), "-"))
         if least := gate.get("could_help_at_least"):
             # a revision can only be shown to help where a better candidate was there to be found
-            parts, _ = self.differences(self.part("all"), gate["new"], gate["rivals"][0], "best_ari")
-            could = sum(d > self.rules["least_gain"] for one in parts.values() for d in one)
-            rows.append((f"clouds where `{gate['new']}` has a better candidate than `{gate['rivals'][0]}`", PASSED if could >= least else BLIND, f"{could}, and at least {least} are needed", "-"))
+            for old in gate["rivals"]:
+                parts, _ = self.differences(self.part("all"), gate["new"], old, "best_ari")
+                could = sum(d > self.rules["least_gain"] for one in parts.values() for d in one)
+                rows.append((f"clouds where `{gate['new']}` has a better candidate than `{old}`", PASSED if could >= least else BLIND, f"{could}, and at least {least} are needed", "-"))
         found = {row[1] for row in rows}
         return next((v for v in (UNKNOWN, FAILED, BLIND) if v in found), PASSED), rows
+
+    def compared(self):
+        """Every way against greedy, for each kind of cloud. Only the gates decide something."""
+        shapes = dict.fromkeys(self.cases[case][1] for case in self.part("all"))
+        print("### ARI more than `greedy`, by shape\n\nThe mean over sizes, and half the length of the interval with 95%.\n")
+        rows = []
+        for way in self.manifest["ways"]["cloud"]:
+            row = []
+            for shape in [None, *shapes]:
+                parts, _ = self.differences([case for case in self.part("all") if shape in (None, self.cases[case][1])], way, "greedy")
+                at, low, high = self.interval(parts) if parts else (0, 0, 0)
+                row.append(f"{at:+.3f} ± {(high - low) / 2:.3f}" if parts else "-")
+            if way != "greedy":
+                rows.append([way, *row])
+        table(["way", "all", *shapes], rows)
 
     def show(self):
         if not self.cases:
@@ -223,15 +352,17 @@ class Clouds:
                          number(many, "metrics", "count_error", abs), self.split(way)[1], number(every, "metrics", "expected_loss"), number(every, "metrics", "loss"),
                          number(every, "counts", "joins_undone"), number(every, "metrics", "ari_gain_of_undone"), some(weights)])
         table(["way", "clouds", "ARI", "best candidate", "regret", "error of the count, without sign", "one group", "expected loss", "loss", "joins undone", "ARI gained by that", "weights"], rows)
+        self.compared()
         print("### ARI by shape\n")
         places = sorted({about[1:3] for about in self.cases.values()}, key=lambda p: (self.manifest["ways"] and p))
         cell = lambda way, place: f"{mean(found):.3f}" if (found := [r["metrics"]["ari"] for case, about in self.cases.items() if about[1:3] == place and (r := self.ok(case, way)) and "ari" in r["metrics"]]) else "-"
         table(["shape", "points", *ways], [[*place, *(cell(way, place) for way in ways)] for place in places])
-        print("### Candidates, median over clouds\n")
+        print("### Candidates and times, median over clouds\n\nThe times were taken once per cloud, without what it takes to learn. They are in no gate.\n")
         names = ("histories", "proposed", "unique", "scored", "retained")
         middle = lambda way, name: f"{median(found):.0f}" if (found := [r["counts"][name] for case in self.cases if (r := self.ok(case, way)) and name in r["counts"]]) else "-"
         peak = lambda way: f"{max(found)}" if (found := [r["peak_kib"] for case in self.cases if (r := self.ok(case, way)) and r["peak_kib"]]) else "-"
-        table(["way", *names, "largest peak KiB"], [[way, *(middle(way, name) for name in names), peak(way)] for way in ways])
+        time = lambda way, name: short(median(found)) if (found := [t for case in self.cases if (r := self.ok(case, way)) for t in r["times"].get(name, ())]) else "-"
+        table(["way", *names, "largest peak KiB", "getting ready", "one choice"], [[way, *(middle(way, name) for name in names), peak(way), time(way, "prepare"), time(way, "one")] for way in ways])
 
 
 class Cost:
@@ -245,7 +376,7 @@ class Cost:
                 self.regimes[shape, size].append(case)
 
     def ways(self, shape):
-        return self.manifest["ways"].get(f"cost/{shape}", self.manifest["ways"]["cost"])
+        return self.manifest["ways"].get(f"cost/{shape}") or self.manifest["ways"]["cost"]
 
     def total(self, case, way, uses, proven):
         """The total of each round. What was stopped has the time after which it was, so that is the least."""
@@ -350,14 +481,70 @@ def correctness(cases, records, faults):
     return verdict, rows
 
 
+def compared_later(manifest, cases, records):
+    """What was compared after the full run. No line here is a gate."""
+    plan = manifest["later"]
+    manifest = {**manifest, "ways": plan["ways"]}
+    clouds, cost = Clouds(manifest, cases, records), Cost(manifest, cases, records)
+    print(plan["about"] + "\n")
+    print("## Clouds\n\nARI and the error of the count are for clouds with at least two groups. Candidates are the median, and the fewest and most.\n")
+    rows = []
+    for way in plan["ways"]["cloud"]:
+        of = lambda part, kind, name: [r[kind][name] for case in part if (r := clouds.ok(case, way)) and name in r[kind]]
+        many, few = clouds.part("all"), clouds.part("other numbers of groups")
+        rows.append([way, f"{mean(of(many, 'metrics', 'ari')):.3f}", f"{mean(of(few, 'metrics', 'ari')):.3f}", f"{mean(map(abs, of(many, 'metrics', 'count_error'))):.2f}",
+                     f"{median(found):.0f} ({min(found)} to {max(found)})" if (found := of(many, "counts", "unique")) else "-", clouds.split(way)[1].split(",")[0]])
+    table(["way", "ARI", "ARI with 4 and 5 groups", "error of the count, without sign", "candidates", "one group"], rows)
+    print("### ARI by shape\n")
+    shapes = list(dict.fromkeys(about[1] for about in clouds.cases.values()))
+    of = lambda way, shape, kind, name: [clouds.ok(case, way)[kind][name] for case, about in clouds.cases.items() if about[1] == shape and clouds.ok(case, way)]
+    table(["way", *shapes], [[way, *(f"{mean(of(way, shape, 'metrics', 'ari')):.3f}" for shape in shapes)] for way in plan["ways"]["cloud"]])
+    print("### Groups by shape, the median\n")
+    table(["way", *shapes], [[way, *(f"{median(of(way, shape, 'counts', 'groups')):g}" for shape in shapes)] for way in plan["ways"]["cloud"]])
+    parts = {"all": lambda case: True, "2 groups, spirals": lambda case: "arms2" in case, "3 groups, spirals": lambda case: "arms3" in case,
+             "4 and 5 groups": lambda case: clouds.groups(case) > 3, "rings and moons": lambda case: "arms" not in case}
+    for one in plan["questions"]:
+        print(f"### {one['ask']}\n\nThe ARI gained, with an interval of 95% over clouds.\n")
+        rows = []
+        for new, old in one["pairs"]:
+            row = [f"`{new}` against `{old}`"]
+            for holds in parts.values():
+                row.append("{:+.3f} ({:+.3f} to {:+.3f})".format(*clouds.interval(clouds.differences([case for case in clouds.part("all") if holds(case)], new, old)[0])))
+            rows.append(row)
+        table(["what", *parts], rows)
+    print("## Cost\n\nThe median over seeds, of getting ready and then 1 or 100 uses.\n")
+    for shape in plan["cases"]["cost"]["shapes"]:
+        ways = plan["ways"][f"cost/{shape}"]
+        time = lambda all, way, uses: short(median(median(t[0]) for case in all if (t := cost.total(case, way, uses, False))))
+        table(["shape", "points", "uses", *ways], [[shape, size, uses, *(time(all, way, uses) for way in ways)] for (name, size), all in cost.regimes.items() if name == shape for uses in cost.rules["uses"]])
+    print("### Against rivals that were not in the manifest\n\nBy the rule for cost of the manifest: faster in every seed. The number is how many times as long the way of the gate takes, as the "
+          "median over seeds, and in brackets for each seed.\n")
+    rows = []
+    for one in plan["rivals"]:
+        new = manifest["criteria"]["cost"]["gates"][one["gate"]]["new"]
+        for (shape, size), all in cost.regimes.items():
+            for uses in cost.rules["uses"] if shape in one["shapes"] else ():
+                found = {old: cost.against(all, new, old, uses, False) for old in one["rivals"] if old in cost.ways(shape)}
+                each = lambda old: ", ".join(f"{median(cost.total(case, new, uses, False)[0]) / median(cost.total(case, old, uses, False)[0]):.2f}" for case in all)
+                rows.append([one["gate"], f"{shape} {size}, {uses} use{'s' * (uses != 1)}", "; ".join(f"`{old}`: {v[1]:.2f} ({each(old)})" for old, v in found.items()),
+                             "yes" if all_faster(found) else "no"])
+    table(["gate", "regime", "against", "still faster than all of these"], rows)
+
+
+def all_faster(found):
+    return all(v[0] == FASTER for v in found.values())
+
+
 def main(directory):
     manifest, machine, records, faults = read(directory)
-    pilot = machine["pilot"]
-    cases = planned(manifest, pilot)
+    part = machine.get("part") or ("pilot" if machine["pilot"] else "confirm")
+    pilot, only = part == "pilot", manifest.get("only")
+    cases = planned(manifest, part)
     faults += complete(manifest, cases, records)
-    if not pilot and (manifest["frozen"] is not True or manifest["open"]):
+    if part == "confirm" and (manifest["frozen"] is not True or manifest["open"]):
         faults.append("the manifest of a full run has to be frozen, with nothing open")
-    print("# Learning partitions: " + ("a pilot, which decides nothing" if pilot else "the full run") + "\n")
+    title = {"pilot": "a pilot, which decides nothing", "later": "compared after the full run, which decides nothing", "confirm": "the full run"}[part]
+    print(f"# Learning partitions: {title}{', and of that only ' * bool(only)}{some(only or ())}\n")
     revision = "no known revision" if machine["revision"] is None else f"revision {machine['revision'][:12]} with {machine['changed_since_the_revision']} changed files"
     print(f"{machine['cpu']}, {machine['threads_of_the_machine']} threads of which {machine['threads_used']} was used, {machine['system']}, {machine['toolchain']}, "
           f"{'release' if machine['release_build'] else 'NOT a release'} build, {revision}, program {str(machine['program'])[:12]}.\n")
@@ -378,6 +565,9 @@ def main(directory):
     print("## Refused, stopped or left out\n")
     print("\n".join(f"- `{way}`: {what} in {len(all)}, such as {all[0]}: {why}" for (way, what, why), all in said.items()) or "Nothing.")
     print()
+    if part == "later":
+        compared_later(manifest, cases, records)
+        return 1 if faults else 0
     clouds, cost = Clouds(manifest, cases, records), Cost(manifest, cases, records)
     clouds.show()
     cost.show()
@@ -391,7 +581,7 @@ def main(directory):
     found = {"correctness": verdict}
     print(f"### Correctness: {verdict}\n")
     table(["family", "records", "equal to another way", "proofs", "no answer"], rows)
-    for name in rules["learning"]["gates"]:
+    for name in rules["learning"]["gates"] if clouds.cases or not only else ():
         found[name], rows = clouds.gate(name) if clouds.cases else (UNKNOWN, [])
         print(f"### Learning, `{name}`: {found[name]}\n")
         table(["what", "verdict", "ARI gained, with an interval of 95% over clouds", f"clouds needed to see {rules['learning']['matters']}"], rows)
@@ -400,7 +590,12 @@ def main(directory):
         found[name] = PASSED if won else FAILED if rows else UNKNOWN
         print(f"### Cost, `{name}`: {found[name]}{' for ' * bool(won)}{some(won, 50)}\n\nThe total of `{gate['new']}`{', with proofs,' * gate['with_proofs']} against each other way, and how many times as long it takes, as the median over seeds.\n")
         table(["shape", "points", "uses", *(f"against `{old}`" for old in gate["rivals"]), "strongest", "faster than all"], rows)
-    print("### Placement\n\nEach line stands alone. Nothing is moved because something else passed.\n")
+    if only:
+        return 1 if faults else 0
+    if clouds.cases:
+        clouds.by_seed()
+    print("### Placement\n\nEach line stands alone. Nothing is moved because something else passed. This is what the rules of the manifest say, to the letter. "
+          "What `later` found can take a proposal back, and never make one.\n")
     lines = []
     for one in rules["placement"]:
         needs = {name: found[name] for name in one["needs"]}
@@ -411,6 +606,10 @@ def main(directory):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if sys.argv[1:2] == ["--pack"] and len(sys.argv) > 3:
+        sys.exit(pack(Path(sys.argv[2]), Path(sys.argv[3]), *sys.argv[4:]))
+    if sys.argv[1:2] == ["--same"] and len(sys.argv) == 4:
+        sys.exit(same(Path(sys.argv[2]), Path(sys.argv[3])))
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         sys.exit(__doc__)
     sys.exit(main(Path(sys.argv[1])))

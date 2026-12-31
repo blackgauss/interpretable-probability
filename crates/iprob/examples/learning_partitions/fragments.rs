@@ -35,7 +35,7 @@ use crate::family::{largest, Budget, Family, Found, Kind, Quotient, Reach};
 use crate::inference::{decide, disagreements};
 use crate::plan::{refuse, Code, Outcome};
 use crate::record::{cases, manifest, Case, Record};
-use crate::search::{compete, ends, partitions, undone, History, Join, Proposals};
+use crate::search::{coarsenings, compete, ends, undone, History, Join, Proposals};
 use iprob::{rat_f64, rat_int, Information, Rational, Space};
 use rand::seq::SliceRandom;
 use rand::Rng;
@@ -43,6 +43,7 @@ use rand_chacha::ChaCha8Rng;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 type Point = [f64; 2];
@@ -789,7 +790,8 @@ impl Start<'_> {
     }
 }
 
-/// How many of the numbers in [`Start::sight`] are about count and size.
+/// How many of the numbers in [`Start::sight`] are about count and size. The others are not blind to the
+/// count: if all is one block, for example, no pair is apart.
 const SIZES: usize = 5;
 
 // ------------------------------------------------------------------ candidates
@@ -824,9 +826,11 @@ struct Pool<'a> {
 /// | `one history` | both of these: stop earlier or join more, but never join otherwise |
 ///
 /// If there are more coarsenings than the budget allows, histories from the end of the greedy one
-/// take their place, under the same budget.
-fn pool<'a>(start: &Start<'a>, name: &str, relation: &Forest, random: &ChaCha8Rng) -> Outcome<Pool<'a>> {
+/// take their place, under the same budget. `others` is how many histories there are besides the greedy
+/// one, if not as many as the manifest says.
+fn pool<'a>(start: &Start<'a>, name: &str, others: Option<usize>, relation: &Forest, random: &ChaCha8Rng) -> Outcome<Pool<'a>> {
     let Search { budget, histories, noise } = search()?;
+    let histories = others.unwrap_or(histories);
     let proposals = Proposals { random, histories, noise };
     let score = |p: f64| { let p = p.clamp(0.005, 0.995); (p / (1. - p)).ln() };
     let steps = &start.greedy.steps;
@@ -838,12 +842,10 @@ fn pool<'a>(start: &Start<'a>, name: &str, relation: &Forest, random: &ChaCha8Rn
         }
         "coarsenings" | "one history" => {
             let end = steps.last().expect("it has a first step").clone();
-            let quotient = Quotient::new(end.clone())?;
-            let all = partitions(quotient.blocks(), &budget);
+            let all = coarsenings(&end, &budget);
             if all.reach.kind == Kind::Exhaustive {
-                let lifted = all.partitions.iter().map(|p| quotient.lift(p)).collect::<iprob::Result<Vec<_>>>()?;
-                let n = lifted.len();
-                (Found { partitions: lifted, reach: Reach::new(Kind::Exhaustive, "all coarsenings of the greedy partition") }, n as u64, 0)
+                let n = all.partitions.len();
+                (Found { reach: Reach::new(Kind::Exhaustive, "all coarsenings of the greedy partition"), ..all }, n as u64, 0)
             } else {
                 let groups: Vec<usize> = start.look.fragments.iter().map(|&f| end.group()[f]).collect();
                 let joins: Vec<Join> = bridges(start.look, &groups).iter().map(|b| Join { blocks: b.groups, score: score(relation.at(&b.sight)) }).collect();
@@ -879,12 +881,13 @@ struct Taught {
 }
 
 /// Which clouds are learned from, and what is seen of them.
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Course {
     /// With the polar expert.
     polar: bool,
-    /// Only spirals with two arms, as in the pilot.
-    two_arms: bool,
+    /// The clouds that it is taught on: nothing for those of `train`, `two arms` for those of them with
+    /// two arms, as in the pilot, or a name from `later`.
+    on: String,
     /// Whether to learn how good a partition is, and if so, whether the count and the sizes are seen.
     quality: Option<bool>,
     counts: bool,
@@ -893,11 +896,25 @@ struct Course {
 const RELATION_TREES: usize = 60;
 const QUALITY_TREES: usize = 80;
 
-fn teach(course: Course) -> Outcome<Taught> {
+/// What was learned in this process. It is the same for every cloud and takes most of the time.
+static TAUGHT: Mutex<BTreeMap<Course, Arc<Taught>>> = Mutex::new(BTreeMap::new());
+
+fn taught(course: &Course) -> Outcome<Arc<Taught>> {
+    let mut known = TAUGHT.lock().unwrap_or_else(|broken| broken.into_inner());
+    if let Some(taught) = known.get(course) {
+        return Ok(taught.clone());
+    }
+    let new = Arc::new(teach(course)?);
+    known.insert(course.clone(), new.clone());
+    Ok(new)
+}
+
+fn teach(course: &Course) -> Outcome<Taught> {
     let mut clouds = vec![];
-    for id in cases("train")? {
+    let two_arms = course.on == "two arms";
+    for id in cases(if two_arms || course.on.is_empty() { "train" } else { &course.on })? {
         let case = Case::read(&id)?;
-        if case.family == "cloud" && (!course.two_arms || case.shape == "arms2") {
+        if case.family == "cloud" && (!two_arms || case.shape == "arms2") {
             let (random, cloud) = (case.random()?, cloud(&case)?);
             let rows = lessons(&cloud.points, &random, course.polar)?;
             clouds.push((random, cloud, rows));
@@ -924,7 +941,7 @@ fn teach(course: Course) -> Outcome<Taught> {
             let start = start(&look, &quotient, &relation);
             let truth = inside(&look.fragments, &cloud.truth);
             let mut top = BTreeMap::<usize, (f64, f64)>::new();
-            for one in pool(&start, "histories", &relation, random)?.found.partitions {
+            for one in pool(&start, "histories", None, &relation, random)?.found.partitions {
                 let (good, fit) = (ari(&common(one.group(), &truth)), start.relations(one.group()));
                 let held = top.entry(one.groups()).or_insert((fit, good));
                 if fit > held.0 {
@@ -946,7 +963,6 @@ fn teach(course: Course) -> Outcome<Taught> {
     });
     Ok(Taught { relation: last, quality, counts })
 }
-
 
 // ------------------------------------------------------------------ a mass for each candidate
 
@@ -1000,6 +1016,11 @@ fn masses(start: &Start, taught: &Taught, score: &str, found: &Found, answers: &
         }
         "likelihood" | "least loss" | "held out" => Ok(all.iter().map(|p| likelihood(p.group(), answers, score != "held out")).collect()),
         "learned" => learned(0),
+        // the number of groups of the learned choice, and then the best `relations`
+        "relations at the learned count" => {
+            let groups = all[largest(&learned(0)?)[0]].groups();
+            relations(&|p| p.groups() == groups)
+        }
         "learned without count" => learned(SIZES),
         _ => refuse(Code::Unsupported, format!("there is no score `{score}`")),
     }
@@ -1007,28 +1028,41 @@ fn masses(start: &Start, taught: &Taught, score: &str, found: &Found, answers: &
 
 // ------------------------------------------------------------------ one case
 
-/// The parts of the name of a way: the score, the pool if there is one, and what is learned.
-fn read(way: &str) -> Outcome<(&str, Option<&str>, Course)> {
-    let (name, two_arms) = way.strip_suffix(", taught on two arms").map_or((way, false), |name| (name, true));
+/// The parts of the name of a way.
+struct Way<'w> {
+    score: &'w str,
+    pool: Option<&'w str>,
+    course: Course,
+    /// Take the last of equal ones and not the first. This and `others` are only for `later`.
+    last: bool,
+    others: Option<usize>,
+}
+
+fn read(way: &str) -> Outcome<Way<'_>> {
+    let (name, on) = way.split_once(", taught on ").unwrap_or((way, ""));
     let (name, polar) = name.strip_suffix(", with polar").map_or((name, false), |name| (name, true));
+    let (name, last) = name.strip_suffix(", last of a tie").map_or((name, false), |name| (name, true));
+    let few = name.rsplit_once(", ").and_then(|(name, few)| Some((name, few.strip_suffix(" others").or(few.strip_suffix(" other"))?.parse().ok()?)));
+    let (name, others) = few.map_or((name, None), |(name, few)| (name, Some(few)));
     let (score, pool) = name.split_once(" on ").map_or((name, None), |(score, pool)| (score, Some(pool)));
     if pool.is_none() && !["greedy", "two groups", "polar alone"].contains(&score) {
         return refuse(Code::Unsupported, format!("there is no way `{way}`"));
     }
-    let quality = match score { "learned" => Some(true), "learned without count" => Some(false), _ => None };
-    Ok((score, pool, Course { polar, two_arms, quality, counts: score == "count" }))
+    let quality = match score { "learned" | "relations at the learned count" => Some(true), "learned without count" => Some(false), _ => None };
+    Ok(Way { score, pool, course: Course { polar, on: on.into(), quality, counts: score == "count" }, last, others })
 }
 
 /// One cloud in one way of `manifest["ways"]["cloud"]`: fills in the answer, the reach, the counts and
 /// the metrics. The answer is the block number of each point.
 ///
-/// `prepare` is the time to learn from the clouds of `train`, which every way does again, and to find
-/// the candidates. `one` is the time to give them their masses and to choose.
+/// `prepare` is the time to find the candidates, without the time to learn. `one` is the time to give
+/// them their masses and to choose.
 pub fn run(case: &Case, way: &str, record: &mut Record) -> Outcome<()> {
-    let (score, pool, course) = read(way)?;
-    let (cloud, begin) = (cloud(case)?, Instant::now());
-    let taught = if score == "polar alone" { None } else { Some(teach(course)?) };
-    let chosen = choose(&cloud.points, &case.random()?, taught.as_ref(), (score, pool, course.polar), record)?;
+    let way = read(way)?;
+    let cloud = cloud(case)?;
+    let taught = if way.score == "polar alone" { None } else { Some(taught(&way.course)?) };
+    let begin = Instant::now();
+    let chosen = choose(&cloud.points, &case.random()?, taught.as_deref(), &way, record)?;
     let all = begin.elapsed().as_nanos() as u64;
     let one = record.times.get("one").map_or(0, |t| t[0]);
     record.times.insert("prepare".into(), vec![all - one]);
@@ -1045,28 +1079,30 @@ struct Chosen {
 }
 
 /// The choice for one cloud, from its points alone.
-fn choose(points: &[Point], random: &ChaCha8Rng, taught: Option<&Taught>, (score, name, with_polar): (&str, Option<&str>, bool), record: &mut Record) -> Outcome<Chosen> {
+fn choose(points: &[Point], random: &ChaCha8Rng, taught: Option<&Taught>, way: &Way, record: &mut Record) -> Outcome<Chosen> {
+    let score = way.score;
     let mut turn = stream(random, POLAR);
     let Some(taught) = taught else {
         let fragments = cleaned(&polar(points, &mut turn), &distances(points));
         return Ok(Chosen { chosen: (0..count(&fragments)).collect(), fragments, pool: None });
     };
-    let look = look(points, with_polar.then_some(&mut turn))?;
+    let look = look(points, way.course.polar.then_some(&mut turn))?;
     let space = Space::numbered("point", points.len())?;
     let quotient = Quotient::new(Information::by(&space, |i| look.fragments[i]))?;
     let start = start(&look, &quotient, &taught.relation);
     let greedy = start.greedy.steps.last().expect("it has a first step");
-    let Some(name) = name else {
+    let Some(name) = way.pool else {
         let chosen = if score == "greedy" { greedy.group().to_vec() } else { join(&look, &taught.relation, 0., 2).pop().expect("it has a first step") };
         return Ok(Chosen { chosen, fragments: look.fragments, pool: None });
     };
-    let Pool { found, proposed, histories } = pool(&start, name, &taught.relation, random)?;
+    let Pool { found, proposed, histories } = pool(&start, name, way.others, &taught.relation, random)?;
     let begin = Instant::now();
     let real = ["likelihood", "least loss"].contains(&score);
     let asked = if real || score == "held out" { answers(points, &look, random) } else { vec![] };
     let mass = masses(&start, taught, score, &found, &asked)?;
     let (family, _) = Family::on_partitions("candidate", found, &mass)?;
-    let mut chosen = family.partitions()[largest(family.masses())[0]].clone();
+    let ties = largest(family.masses());
+    let mut chosen = family.partitions()[if way.last { ties[ties.len() - 1] } else { ties[0] }].clone();
     if real {
         let actions = if score == "least loss" { family.partitions() } else { std::slice::from_ref(&chosen) };
         let decision = decide(&family, actions, &start.sizes)?;
@@ -1221,9 +1257,10 @@ mod tests {
 
     #[test]
     fn a_way_has_to_be_known() {
-        let (score, pool, course) = read("learned without count on histories, with polar, taught on two arms").unwrap();
-        assert_eq!((score, pool, course.polar, course.two_arms, course.quality), ("learned without count", Some("histories"), true, true, Some(false)));
-        assert!(!read("greedy").unwrap().2.polar && read("best").is_err());
+        let Way { score, pool, course, last, others } = read("learned without count on histories, with polar, taught on two arms").unwrap();
+        assert_eq!((score, pool, course.polar, &course.on[..], course.quality, last, others), ("learned without count", Some("histories"), true, "two arms", Some(false), false, None));
+        assert!(!read("greedy").unwrap().course.polar && read("best").is_err());
+        assert_eq!((read("learned on histories, 1 other").unwrap().others, read("relations on coarsenings, last of a tie").unwrap().last), (Some(1), true));
         let case = Case::read("cloud/arms2/n120/s900").unwrap();
         for bad in ["learned on everything", "luck on histories"] {
             assert_eq!(run(&case, bad, &mut Record::new(&case.id, bad)).unwrap_err().code, Code::Unsupported, "{bad}");
@@ -1236,12 +1273,12 @@ mod tests {
     /// What holds for every way on one small cloud, with the relations that were really learned.
     #[test]
     fn choices_keep_their_promises() {
-        let taught = teach(Course { polar: false, two_arms: true, quality: None, counts: false }).unwrap();
+        let taught = taught(&Course { polar: false, on: "two arms".into(), quality: None, counts: false }).unwrap();
         let case = Case::read("cloud/arms3/n200/s901").unwrap();
         let cloud = cloud(&case).unwrap();
         let done = |way: &str| {
-            let ((score, pool, _), mut record) = (read(way).unwrap(), Record::new(&case.id, way));
-            let chosen = choose(&cloud.points, &case.random().unwrap(), Some(&taught), (score, pool, false), &mut record).unwrap();
+            let mut record = Record::new(&case.id, way);
+            let chosen = choose(&cloud.points, &case.random().unwrap(), Some(&taught), &read(way).unwrap(), &mut record).unwrap();
             judged(&chosen, &cloud.truth, &mut record).unwrap();
             record.check().unwrap();
             record

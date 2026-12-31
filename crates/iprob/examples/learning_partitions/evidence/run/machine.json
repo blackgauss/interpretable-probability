@@ -1,0 +1,117 @@
+{
+  "changed_since_the_revision": 1,
+  "commands": {
+    "check": "cargo run --release -p iprob --example learning_partitions -- verify DIR",
+    "one_case": "cargo run --release -p iprob --example learning_partitions -- one CASE WAY",
+    "one_process": "cargo run --release -p iprob --example learning_partitions -- measure CASE WAY, or \"WAY, counted\"",
+    "this": "cargo run --release -p iprob --example learning_partitions -- run DIR"
+  },
+  "cpu": "AMD Ryzen 9 5900HS with Radeon Graphics",
+  "memory": "15753380 kB",
+  "memory_free_at_the_start": "1807944 kB",
+  "pilot": false,
+  "program": "3fc96318e696fd943b9720736ad5a6a0d882d6a5f264fec956f9cc46713e0e29",
+  "release_build": true,
+  "revision": "13a51202cf132b04b695f7b1599be8fb6ecd96d3",
+  "seeds": {
+    "training": {
+      "cloud": {
+        "seeds": {
+          "count": 5,
+          "from": 1000
+        },
+        "shapes": [
+          "arms2",
+          "arms3"
+        ],
+        "sizes": [
+          500
+        ]
+      }
+    },
+    "used": {
+      "cloud": {
+        "seeds": {
+          "count": 12,
+          "from": 600
+        },
+        "shapes": [
+          "arms1",
+          "arms2",
+          "arms3",
+          "arms4",
+          "arms5",
+          "arms2-noisy",
+          "arms3-noisy",
+          "arms2-gap",
+          "arms3-gap",
+          "rings",
+          "rings3",
+          "moons",
+          "disk"
+        ],
+        "sizes": [
+          350,
+          500,
+          800
+        ]
+      },
+      "cost": {
+        "seeds": {
+          "count": 4,
+          "from": 800
+        },
+        "shapes": [
+          "pair",
+          "groups",
+          "repeated",
+          "sparse",
+          "observed",
+          "chain",
+          "same-support"
+        ],
+        "sizes": [
+          7,
+          8,
+          9
+        ]
+      },
+      "observed": {
+        "seeds": {
+          "count": 5,
+          "from": 700
+        },
+        "shapes": [
+          "pairs"
+        ],
+        "sizes": [
+          6,
+          7
+        ]
+      }
+    }
+  },
+  "sources": {
+    "bench.rs": "ceeb6010b7687e9e56a40197f288b3b05d983e036c8aaf2947b972f092c2c76e",
+    "compile_exactly/bench.rs": "7bbde3a7f14862a84ac8ff3736a47647b115831c7003bd5d36897859dbad0058",
+    "compile_exactly/expr.rs": "e19e94a9c15d98df51d6c103458185dc24db356ffd752178fd82dab9735a0624",
+    "compile_exactly/finite.rs": "96abafe4890eba1d303a5735ff5482e6b94c77890796a1a67d3c44ee41bfc4bb",
+    "compile_exactly/plan.rs": "9629a5c3cbed2c14944c853a4ced142496cb77d8ede64b5351e2894afda4870a",
+    "compile_exactly/verify.rs": "993d5b7e8c23db957e03a551e24a4d86308eb7a8445d122f2950d4a405dbc90b",
+    "compiler.rs": "f48367e30f3914bab6c3751b166acd2a064756e8645650eb3e61589f3d4370d8",
+    "family.rs": "00d8338c308eb1a39a2d9bb3130f1d44dcad26fe4b403564bfaef93f87f119e0",
+    "fragments.rs": "aad466cc5a522d8dd5d7a3182a029c8ca3e7c912310ab877dd625ba46bbf67a6",
+    "inference.rs": "989aadd710ea6897fdc5422f390d60067932493c7d5074c32fba29f248a645f0",
+    "main.rs": "8f970abe2f0c9727a73bb8e4e24a22a10f2a992b0ea9679d1a69b8d61af888e9",
+    "manifest.json": "5dc712d6ab23f3622fe43d20a4f503424710e1e9bf741618e62742ed71ea90e3",
+    "observations.rs": "7898e293169dd366a2336a7df7e6acc1643d912a3056a4de13712afc914771c2",
+    "oracle.rs": "d7e513e06c4a3ffd7fce6eac30ebf2820aa6e491cbaf91486aca5bc932563f9b",
+    "record.rs": "5c1b35d222d63df092ad38804ab40fd7a0d4be8c1343920807cbf33423b653e2",
+    "search.rs": "d8aa8c7063c6b9be533dd68813a443851a206aab3424e9c397462852a71f7a61",
+    "summarize.py": "0c0e142676ffd85aff835ce50c472e7b3fb8f076c3a0a56d4414087d2cfb70b2"
+  },
+  "system": "Linux 7.2.15-76070215-generic",
+  "threads_of_the_machine": 16,
+  "threads_used": 1,
+  "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+}

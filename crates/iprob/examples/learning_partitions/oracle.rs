@@ -221,7 +221,7 @@ fn joined() -> Outcome<String> {
             require(quotient.sizes() == sizes, "the sizes of the blocks")?;
             let coarse = partitions(quotient.blocks(), &ALL).partitions.iter().map(|p| quotient.lift(p)).collect::<iprob::Result<Vec<_>>>()?;
             let want: Vec<Vec<usize>> = all.iter().filter(|p| right::torn(fine, p).is_none()).cloned().collect();
-            let direct = coarsenings(quotient.fine(), &ALL);
+            let direct = coarsenings(&on(&space, fine), &ALL);
             require(lists(&coarse) == want && lists(&direct.partitions) == want && direct.reach.kind == Kind::Exhaustive, &format!("the partitions that join whole blocks of {fine:?}"))?;
             lifted += want.len();
         }
@@ -743,7 +743,7 @@ const AGAIN: Duration = Duration::from_secs(600);
 /// Check the files of a run: the sums, that no case is missing or there twice, every answer and
 /// every proof.
 pub fn verify(directory: &Path) -> Outcome<()> {
-    let (mut bad, said) = examine(directory, &|pilot| record::cases(if pilot { "pilot" } else { "confirm" }))?;
+    let (mut bad, said) = examine(directory, &record::cases)?;
     bad.iter().for_each(|why| println!("WRONG: {why}"));
     println!("{said}");
     // the proofs with their blocks, and as many of the results as there is time for, by the same program
@@ -768,9 +768,9 @@ fn files(directory: &Path, below: &str) -> Outcome<BTreeSet<String>> {
     Ok(out)
 }
 
-/// Everything that is wrong with a run, and a summary of the rest. `planned` are the cases of a pilot
-/// or of the full run.
-fn examine(directory: &Path, planned: &dyn Fn(bool) -> Outcome<Vec<String>>) -> Outcome<(Vec<String>, String)> {
+/// Everything that is wrong with a run, and a summary of the rest. `planned` are the cases of `pilot`,
+/// `confirm` or `later`.
+fn examine(directory: &Path, planned: &dyn Fn(&str) -> Outcome<Vec<String>>) -> Outcome<(Vec<String>, String)> {
     let read = |name: &str| Outcome::Ok(std::fs::read_to_string(directory.join(name))?);
     let (machine, manifest): (Value, Value) = (serde_json::from_str(&read("machine.json")?)?, serde_json::from_str(&read("manifest.json")?)?);
     let mut bad: Vec<String> = vec![];
@@ -788,30 +788,31 @@ fn examine(directory: &Path, planned: &dyn Fn(bool) -> Outcome<Vec<String>>) -> 
     if manifest != record::manifest()? {
         bad.push("the manifest is not that of this program".into());
     }
-    let pilot = machine["pilot"] != json!(false);
-    if !pilot && manifest["frozen"] != json!(true) {
+    let part = machine["part"].as_str().unwrap_or("?");
+    if part == "confirm" && manifest["frozen"] != json!(true) {
         bad.push("a full run needs a frozen manifest".into());
     }
     if machine["release_build"] != json!(true) && !cfg!(test) {
         bad.push("this was not a release build".into());
     }
-    let mut records: BTreeMap<(String, String), Record> = BTreeMap::new();
-    for (k, line) in read("records.jsonl")?.lines().enumerate() {
+    // the line of each record, as the answers of all clouds as JSON values take 20 times as much memory
+    let text = read("records.jsonl")?;
+    let mut records: BTreeMap<(String, String), &str> = BTreeMap::new();
+    for (k, line) in text.lines().enumerate() {
         match serde_json::from_str::<Record>(line) {
             Err(why) => bad.push(format!("line {} is no record: {why}", k + 1)),
             Ok(record) => {
-                let key = (record.id.clone(), record.way.clone());
-                if records.insert(key.clone(), record).is_some() {
+                let key = (record.id, record.way);
+                if records.insert(key.clone(), line).is_some() {
                     bad.push(format!("{}: {}: there twice", key.0, key.1));
                 }
             }
         }
     }
     let (mut right, mut ends) = (0, BTreeMap::<String, usize>::new());
-    for id in planned(pilot)? {
+    for id in planned(part)? {
         let case = Case::read(&id)?;
-        let own = &manifest["ways"][format!("{}/{}", case.family, case.shape)];
-        let ways: Vec<String> = serde_json::from_value(if own.is_null() { &manifest["ways"][case.family] } else { own }.clone())?;
+        let ways = crate::bench::ways(&case)?;
         // what was given is made again, and nothing else is asked of the clients
         let given = match case.family {
             "cloud" => crate::fragments::cloud(&case).map(|cloud| json!(cloud.truth)),
@@ -819,10 +820,11 @@ fn examine(directory: &Path, planned: &dyn Fn(bool) -> Outcome<Vec<String>>) -> 
             _ => Ok(Value::Null),
         };
         for way in ways {
-            let Some(record) = records.remove(&(id.clone(), way.clone())) else {
+            let Some(line) = records.remove(&(id.clone(), way.clone())) else {
                 bad.push(format!("{id}: {way}: missing"));
                 continue;
             };
+            let record: Record = serde_json::from_str(line)?;
             *ends.entry(json!(record.status).as_str().unwrap_or("?").into()).or_default() += 1;
             let mut wrong = |why: String| bad.push(format!("{id}: {way}: {why}"));
             record.check().unwrap_or_else(|why| wrong(why.to_string()));
@@ -853,7 +855,7 @@ fn examine(directory: &Path, planned: &dyn Fn(bool) -> Outcome<Vec<String>>) -> 
         }
     }
     bad.extend(records.keys().map(|(id, way)| format!("{id}: {way}: this was not to be done")));
-    let kind = if pilot { "A pilot" } else { "The full run" };
+    let kind = match part { "pilot" => "A pilot", "later" => "What was compared later", _ => "The full run" };
     let ends = ends.iter().map(|(name, n)| format!("{n} {name}")).collect::<Vec<_>>().join(", ");
     Ok((bad, format!("{kind}: {ends}. {right} answers were worked out again and are right")))
 }
@@ -919,8 +921,10 @@ fn priced(given: &Value) -> Outcome<Value> {
     let from: Vec<usize> = serde_json::from_value(given["from"].clone())?;
     let (step, chances) = (rows(&given["step"])?, rows(&given["chances"])?);
     let points = states[0].len();
-    let mut ends = vec![];
-    for question in given["questions"].as_array().into_iter().flatten() {
+    let total: Rational = masses.iter().sum();
+    let questions = given["questions"].as_array().cloned().unwrap_or_default();
+    let mut out = vec![Value::Null; from.len().max(questions.len())];
+    for (e, question) in questions.iter().enumerate() {
         // the chance of each answer from each state, first where it ends and then a step earlier each time
         let mut table = if question.is_null() {
             chances.clone().unwrap_or_default()
@@ -940,17 +944,15 @@ fn priced(given: &Value) -> Outcome<Value> {
             };
             table = step.iter().map(back).collect();
         }
-        ends.push(table);
-    }
-    let total: Rational = masses.iter().sum();
-    let answer = |q: usize| {
-        let table = &ends[q % ends.len()];
-        match from.get(q) {
-            Some(&x) => text(Some(table[x].clone())),
-            None => text(Some((0..table[0].len()).map(|y| table.iter().zip(&masses).map(|(row, m)| &row[y] * m).sum::<Rational>() / &total).collect())),
+        // a table can be large, so there is one at a time
+        for q in (e..out.len()).step_by(questions.len()) {
+            out[q] = match from.get(q) {
+                Some(&x) => text(Some(table[x].clone())),
+                None => text(Some((0..table[0].len()).map(|y| table.iter().zip(&masses).map(|(row, m)| &row[y] * m).sum::<Rational>() / &total).collect())),
+            };
         }
-    };
-    Ok(json!((0..from.len().max(ends.len())).map(answer).collect::<Vec<_>>()))
+    }
+    Ok(json!(out))
 }
 
 /// The answer for a cloud, and every number that follows from it and the truth.
@@ -1067,7 +1069,7 @@ mod tests {
             write("hashes.txt", &sums.concat());
             examine(&directory, &|_| Ok(ids.clone())).unwrap().0
         };
-        let machine = json!({ "pilot": true, "release_build": true });
+        let machine = json!({ "part": "pilot", "release_build": true });
         assert_eq!(look(&lines, machine.clone(), &manifest), Vec::<String>::new());
         let place = |id: usize| lines.iter().position(|l| l["id"] == json!(ids[id])).unwrap();
         let changes: [(usize, &str, Value, &str); 17] = [

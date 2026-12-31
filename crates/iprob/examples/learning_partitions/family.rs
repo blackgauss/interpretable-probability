@@ -123,15 +123,11 @@ impl<'a> Quotient<'a> {
         Ok(Self { fine, blocks })
     }
 
-    pub fn fine(&self) -> &Information<'a> {
-        &self.fine
-    }
-
     pub fn blocks(&self) -> &Space {
         &self.blocks
     }
 
-    /// How many points of the space of [`Quotient::fine`] each block has.
+    /// How many points each block has.
     pub fn sizes(&self) -> Vec<u64> {
         let mut sizes = vec![0; self.fine.groups()];
         self.fine.group().iter().for_each(|&block| sizes[block] += 1);
@@ -147,7 +143,8 @@ impl<'a> Quotient<'a> {
     }
 }
 
-/// The same partition for the functions of `iprob_symmetry`, which know no names.
+/// The same partition for the functions of `iprob_symmetry`, which know no names. It is `partition` in
+/// `adapters.rs` of the example `symmetry`, but that file needs four others of its example.
 fn blocks(known: &Information) -> Partition {
     Partition::by(known.group().len(), |i| known.group()[i])
 }
@@ -313,7 +310,6 @@ mod tests {
         assert_eq!(one.lift(&joined).unwrap(), Information::nothing(&space));
         assert!(other.lift(&joined).is_err());
         assert_eq!(one.sizes(), [6, 6]);
-        assert_eq!(one.fine().groups(), 2);
         // points whose names together look like those of others
         let odd = Space::new("odd", &["a", "b | c", "a | b", "c", "d |", "e", "d", "| e"]).unwrap();
         let names = |ids: [usize; 8]| Quotient::new(Information::by(&odd, |i| ids[i])).unwrap().blocks().clone();
@@ -329,7 +325,7 @@ mod tests {
         assert_eq!((second.sizes(), second.blocks().label(0)), (vec![2, 1], "\"0 | 1\" | \"2 | 3\"".into()));
         let one = Information::nothing(second.blocks());
         assert_eq!(first.lift(&second.lift(&one).unwrap()).unwrap(), Information::nothing(&space));
-        assert_eq!(first.lift(second.fine()).unwrap(), Information::by(&space, |i| i / 4));
+        assert_eq!(first.lift(&second.fine).unwrap(), Information::by(&space, |i| i / 4));
         assert!(first.lift(&one).is_err());
     }
 

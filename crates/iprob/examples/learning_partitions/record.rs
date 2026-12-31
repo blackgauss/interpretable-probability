@@ -5,16 +5,18 @@
 //! of `records.jsonl`, a [`Record`].
 //!
 //! **Seeds.** Seeds from [`FREE`] on are for tests, training and pilots. The seeds of the full run
-//! are in `manifest.json`, and [`Case::allowed`] refuses them until that says `"frozen": true`.
+//! are in `manifest.json`, and [`Case::allowed`] refuses them until that says `"frozen": true`. Those
+//! from [`LATER`] on are for what was compared after the full run, in `later.json`.
 //! [`Case::random`] is the only place in this experiment that makes random numbers from a seed, so
 //! nobody can get around it by accident.
 //!
 //! **Numbers.** Exact ones are fractions as text. Floats are only in `metrics`. Nothing here uses
 //! `flatten`, `untagged` or `tag`, as numbers inside those cannot be read back.
 
-use crate::family::{separated, Family, Found, Reach};
+use crate::family::{Family, Found, Reach};
 use crate::plan::{refuse, Code, Named, Outcome, Refusal, Q};
 use crate::runner::Status;
+use crate::search::{supplied, Supplied};
 use iprob::{reweigh, Information, Quantity, Rational, Space};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -27,9 +29,17 @@ pub const FORMAT: &str = "learning_partitions/1";
 /// Seeds from here on can be used by everybody at any time.
 pub const FREE: u64 = 900;
 
+/// Seeds from here on belong to `later.json`.
+pub const LATER: u64 = 3000;
+
 /// What is fixed before the full run. It is built into the program.
 pub fn manifest() -> Outcome<Value> {
     Ok(serde_json::from_str(include_str!("manifest.json"))?)
+}
+
+/// What was compared after the full run, with ways and cases of its own. It decides no gate.
+pub fn later() -> Outcome<Value> {
+    Ok(serde_json::from_str(include_str!("later.json"))?)
 }
 
 // ------------------------------------------------------------------ cases
@@ -120,12 +130,16 @@ impl Case {
 
 const SHAPES_AT_MOST: u64 = 1000;
 
-/// The names of all cases of a part of the manifest: `pilot`, `train` or `confirm`. Naming a case
-/// does not make it.
+/// The names of all cases of a part of the manifest: `pilot`, `train` or `confirm`. Or of `later`, or
+/// those that something there is `taught on`. Naming a case does not make it.
 pub fn cases(part: &str) -> Outcome<Vec<String>> {
-    let manifest = manifest()?;
-    let Some(families) = manifest[part].as_object() else {
-        return refuse(Code::Malformed, format!("the manifest has no part `{part}`"));
+    let all = match part {
+        "pilot" | "train" | "confirm" => manifest()?[part].clone(),
+        "later" => later()?["cases"].clone(),
+        _ => later()?["taught on"][part].clone(),
+    };
+    let Some(families) = all.as_object() else {
+        return refuse(Code::Malformed, format!("there are no cases `{part}`"));
     };
     let mut out = vec![];
     for (family, some) in families {
@@ -280,9 +294,10 @@ impl Problem {
         };
         let mut apart = vec![];
         if let Some(fine) = self.fine.as_ref().map(read).transpose()? {
-            let bad = family.partitions().iter().map(|p| separated(&fine, p)).collect::<iprob::Result<Vec<_>>>()?;
-            family = family.reweighed(&Quantity::event(family.hypotheses(), |k| bad[k].is_none()))?;
-            apart = numbers.iter().map(|&k| bad[k].map(|pair| pair.map(|i| points.label(i)))).collect();
+            let Supplied { family: left, refused } = supplied(&family, &fine)?;
+            let refused: BTreeMap<usize, [usize; 2]> = refused.into_iter().collect();
+            apart = numbers.iter().map(|k| refused.get(k).map(|pair| pair.map(|i| points.label(i)))).collect();
+            family = left;
         }
         let (all, p) = (family.hypotheses(), family.partitions());
         let pair = |names: &[String; 2]| -> Outcome<Quantity> {
@@ -340,7 +355,7 @@ mod tests {
     fn what_is_kept_back_cannot_be_made() {
         let kept: BTreeSet<String> = cases("confirm").unwrap().into_iter().collect();
         assert!(!kept.is_empty());
-        for part in ["pilot", "train"] {
+        for part in ["pilot", "train", "later", "four and five arms", "one group too"] {
             for id in cases(part).unwrap() {
                 let case = Case::read(&id).unwrap();
                 assert!(case.seed >= FREE && case.allowed().is_ok() && !kept.contains(&id), "{id}");

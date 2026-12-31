@@ -15,6 +15,8 @@
 //! | `grouped` | first [`reduce`], and then `arrow`. If that says no, `arrow` on what was given |
 //! | `grouped, indexed` | the same with `indexed`, so what the smaller space is worth without tables |
 //! | `grouped, compiler` | the same with `compiler` |
+//! | `merged by hand` | [`merged`]: the blocks of `reduce` in one plain loop, and then `indexed`. Only in `later` |
+//! | `one pass` | [`one_pass`]: a table of chances is read once, and the answer is kept. Only in `later` |
 //!
 //! The law, the step and the block numbers are given to all ways and are in no time. What a way makes
 //! from them is in its time.
@@ -358,6 +360,74 @@ fn reduce(given: &Given) -> Outcome<Reduced> {
     Ok(Reduced { given: small, blocks: blocks.ids().to_vec() })
 }
 
+/// The same states put together in one loop, without `factor` or an [`Information`]: the masses are added
+/// up by the answer to `keep`, and each row of chances is held against the first one with that answer.
+fn merged(given: &Given) -> Outcome<Given> {
+    if given.step.is_some() || given.ends.iter().any(|end| matches!(end, End::Answers(ask) if !ask.follows_from(&given.keep))) {
+        return refuse(Code::Unsupported, "a loop for one law and answers that follow from `keep`");
+    }
+    let (mut place, mut first, mut blocks) = (vec![usize::MAX; given.keep.outcomes(given.points)], vec![], vec![]);
+    for x in 0..given.masses.len() {
+        let at = &mut place[given.answer(&given.keep, x)];
+        if *at == usize::MAX {
+            *at = first.len();
+            first.push(x);
+        }
+        blocks.push(*at);
+    }
+    let states = Space::numbered("merged", first.len())?;
+    let end = |end: &End| {
+        let End::Chances(rows) = end else { return Ok(end.clone()) };
+        if let Some(x) = (0..blocks.len()).find(|&x| rows.at(x) != rows.at(first[blocks[x]])) {
+            return refuse(Code::Unsupported, format!("the states {} and {x} have other chances", first[blocks[x]]));
+        }
+        let small: Vec<Vec<Rational>> = first.iter().map(|&x| rows.at(x).to_vec()).collect();
+        Ok(End::Chances(Arc::new(Arrow::new(&states, rows.target(), &small)?)))
+    };
+    Ok(Given {
+        points: given.points,
+        labels: first.iter().flat_map(|&x| given.labels[x * given.points..(x + 1) * given.points].to_vec()).collect(),
+        number: first.iter().map(|&x| given.number[x]).collect(),
+        masses: Numbers::of(&given.masses).added_up(&blocks, first.len()),
+        // only the masses are used from here on
+        law: Arc::new(Arrow::uniform(&states)?),
+        step: None,
+        from: vec![],
+        ends: given.ends.iter().map(end).collect::<Outcome<_>>()?,
+        keep: given.keep.clone(),
+        states,
+    })
+}
+
+/// The law of the answer from a table of chances, in one pass: mass times chance for each entry, in
+/// whole numbers of 128 bits over one denominator. It starts again if that has to be larger. `None` if
+/// there is no such table or a number gets too long.
+fn one_pass(given: &Given) -> Option<Vec<Rational>> {
+    let rows = chances(given)?.kernel().rows();
+    let common = under(&given.masses);
+    let masses: Vec<u128> = given.masses.iter().map(times(&common)).map(|m| u128::try_from(m).ok()).collect::<Option<_>>()?;
+    let mut all = 1u64;
+    let sums = 'again: loop {
+        let (mut last, mut by, mut sums) = (None, 0, vec![0u128; rows[0].len()]);
+        for (mass, row) in masses.iter().zip(rows).filter(|(m, _)| **m > 0) {
+            for (sum, p) in sums.iter_mut().zip(row) {
+                if last != Some(p.denom()) {
+                    let under = u64::try_from(p.denom()).ok()?;
+                    if all % under != 0 {
+                        all = (all / all.gcd(&under)).checked_mul(under)?;
+                        continue 'again;
+                    }
+                    (last, by) = (Some(p.denom()), u128::from(all / under));
+                }
+                *sum = sum.checked_add(mass.checked_mul(by * u128::from(u64::try_from(p.numer()).ok()?))?)?;
+            }
+        }
+        break sums;
+    };
+    let total = sums.iter().try_fold(0u128, |total, n| total.checked_add(*n))?;
+    Some(sums.into_iter().map(|n| Rational::new(n.into(), total.into())).collect())
+}
+
 /// Whether a proof about blocks answers question `q` of what was given. The proof itself is for
 /// `replay`. This reads the smaller model from it, and works out from what was given what has to be
 /// there. Neither the planner nor [`reduce`], `factor` or `lump` has a part in it.
@@ -636,6 +706,15 @@ fn ready(way: &str, given: &Rc<Given>) -> Outcome<Use<'static>> {
         "listed" => direct(Sums::new(&given, &given, [Rational::clone; 3]), rat_int(1), false, Rational::clone),
         "indexed" => whole(false),
         "kept" => whole(true),
+        "merged by hand" => return ready("indexed", &Rc::new(merged(&given)?)),
+        "one pass" => {
+            let Some(answer) = one_pass(&given).filter(|_| given.step.is_none() && given.questions() == 1) else { return refuse(Code::Unsupported, "one pass is for one table of chances and short numbers") };
+            let n = given.states.size() as u64;
+            Box::new(move |_, work| {
+                *work = Work { proposed: n, scored: n, retained: n, ..Work::default() };
+                Ok(Some(answer.clone()))
+            })
+        }
         "arrow" => {
             // the last table is made again if a question needs another one
             let table = RefCell::new((given.end(0), given.table(0)?));
@@ -769,6 +848,7 @@ impl<'a> Sparse<'a> {
     /// | `indexed` | the same on block numbers next to each other, in whole numbers |
     /// | `generated` | all ways to join whole blocks, and look up which of them the family has, with their masses |
     /// | `generated, indexed` | the same on block numbers alone. The ways to join so many blocks are listed once |
+    /// | `pairs as bits` | `indexed`, with a bit for each pair that a partition has together, so to allow it takes one `and`. Only in `later` |
     fn ready(&self, way: &str) -> Outcome<Use<'_>> {
         let (law, p) = (self.family.law(), self.family.partitions());
         let n = self.family.space().size();
@@ -804,6 +884,19 @@ impl<'a> Sparse<'a> {
                             sums[groups] += mass;
                             kept += 1;
                         }
+                    }
+                    *work = Work { proposed: p.len() as u64, scored: kept, retained: kept, multiplications: 0, additions: kept };
+                    Ok(divided(sums))
+                })
+            }
+            "pairs as bits" => {
+                let bits = move |p: &Information| (0..n).flat_map(|b| (0..b).map(move |a| (a, b))).fold(0u64, |bits, (a, b)| 2 * bits + u64::from(p.group()[a] == p.group()[b]));
+                let flat: Vec<(u64, u64, usize)> = p.iter().zip(&masses).zip(&groups).map(|((p, &mass), &groups)| (bits(p), mass, groups)).collect();
+                Box::new(move |q, work| {
+                    let (fine, mut sums, mut kept) = (bits(&self.fine[q]), vec![0; n + 1], 0);
+                    for &(_, mass, groups) in flat.iter().filter(|one| one.0 & fine == fine) {
+                        sums[groups] += mass;
+                        kept += 1;
                     }
                     *work = Work { proposed: p.len() as u64, scored: kept, retained: kept, multiplications: 0, additions: kept };
                     Ok(divided(sums))
@@ -1022,14 +1115,16 @@ pub struct Kept {
     pub blocks: Option<Vec<usize>>,
 }
 
-/// Check a proof that was written down, against the case made again.
-pub fn recheck(case: &Case, way: &str, kept: &Kept) -> Outcome<()> {
+/// Check a proof that was written down, against the case made again. `false` if it takes more than the
+/// checker does, and then nothing is known about it.
+pub fn recheck(case: &Case, way: &str, kept: &Kept) -> Outcome<bool> {
     let given = Given::make(case)?;
     if kept.blocks.is_none() && (way != "compiler" && reduce(&given).is_ok() || kept.proof["model"] != Model::Finite(given.model(0)?).to_json()) {
         return refuse(Code::Malformed, "the proof is about another model");
     }
     match checked(&given, 0, &kept.proof, kept.blocks.as_ref()) {
-        verdict if verdict == ACCEPTED => Ok(()),
+        verdict if verdict == ACCEPTED => Ok(true),
+        verdict if verdict.starts_with("not checked") => Ok(false),
         verdict => refuse(Code::Malformed, verdict),
     }
 }
@@ -1050,8 +1145,12 @@ pub fn check() -> Outcome<String> {
             let id = format!("cost/{shape}/n{n}/s{seed}");
             let given = Rc::new(Given::make(&Case::read(&id)?)?);
             let right = by_hand(&given);
-            for way in WAYS {
-                let made = make(way, &given)?;
+            // the last two are not for every question
+            for way in WAYS.into_iter().chain(["merged by hand", "one pass"]) {
+                let made = match make(way, &given) {
+                    Err(why) if why.code == Code::Unsupported && !WAYS.contains(&way) => continue,
+                    made => made?,
+                };
                 // twice and in turns, so that nothing which is kept is given for another question
                 for q in (0..given.questions()).chain((0..given.questions()).rev()) {
                     require((made.answer)(q, &mut Work::default())?.as_ref() == Some(&right[q]), || format!("{id}: `{way}` has another answer to question {q}"))?;
@@ -1072,9 +1171,9 @@ pub fn check() -> Outcome<String> {
         let (case, points) = (Case::read(&format!("cost/sparse/n{n}/s{seed}"))?, Space::numbered("point", n)?);
         let sparse = Sparse::make(&case, &points)?;
         for q in 0..sparse.fine.len() {
-            let found = ["listed", "indexed", "generated", "generated, indexed"].map(|way| sparse.ready(way).and_then(|answer| answer(q, &mut Work::default())));
-            let [Ok(a), Ok(b), Ok(c), Ok(d)] = &found else { return refuse(Code::Malformed, format!("a check failed: {}: {found:?}", case.id)) };
-            require([b, c, d].iter().all(|other| *other == a), || format!("{}: filtering and generating differ for question {q}", case.id))?;
+            let found = ["listed", "indexed", "generated", "generated, indexed", "pairs as bits"].map(|way| sparse.ready(way).and_then(|answer| answer(q, &mut Work::default())));
+            let [Ok(a), Ok(b), Ok(c), Ok(d), Ok(e)] = &found else { return refuse(Code::Malformed, format!("a check failed: {}: {found:?}", case.id)) };
+            require([b, c, d, e].iter().all(|other| *other == a), || format!("{}: filtering and generating differ for question {q}", case.id))?;
             answers += found.len();
         }
     }
@@ -1170,6 +1269,19 @@ mod tests {
         println!("{}", check().unwrap());
     }
 
+    /// The checker stops at too many products. That is not a proof which was refused.
+    #[test]
+    fn a_proof_that_is_too_long_is_unknown_and_not_wrong() {
+        let case = Case::read("cost/chain/n7/s910").unwrap();
+        for (way, done) in [("compiler", false), ("grouped, compiler", true)] {
+            let mut record = Record::new(&case.id, way);
+            let mut kept = run(&case, way, true, &mut record).unwrap().unwrap();
+            assert_eq!((recheck(&case, way, &kept).unwrap(), record.checked.is_some()), (done, done), "{way}");
+            kept.proof["answer"]["table"]["rows"][0][0] = json!("2");
+            assert!(!done || recheck(&case, way, &kept).is_err());
+        }
+    }
+
     /// The answers of a block hold for one law and for what follows from `keep`. Something else has to
     /// be reduced again.
     #[test]
@@ -1214,6 +1326,22 @@ mod tests {
         assert!(rows.iter().flatten().all(|p| *p > Rational::default()));
         let why = reduce(&given).err().unwrap().why;
         assert!(why.starts_with("the last table: the states"), "{why}");
+    }
+
+    /// Where the two plain ways say no, and where they do not.
+    #[test]
+    fn plain_loops_are_only_for_what_they_can_do() {
+        let can = |shape: &str, way: &str| make(way, &Rc::new(given(&format!("cost/{shape}/n5/s910")))).map(drop).map_err(|why| why.code);
+        for (shape, merge, pass) in [("pair", true, false), ("groups", true, false), ("repeated", true, false), ("observed", true, true), ("same-support", false, true), ("chain", false, false)] {
+            assert_eq!((can(shape, "merged by hand"), can(shape, "one pass")), (merge.then_some(()).ok_or(Code::Unsupported), pass.then_some(()).ok_or(Code::Unsupported)), "{shape}");
+        }
+        // fractions as masses, and one that is too long for 128 bits
+        let mut given = given("cost/observed/n4/s910");
+        given.masses.iter_mut().enumerate().for_each(|(k, m)| *m = Rational::new((k + 2).into(), (k % 3 + 1).into()));
+        given.law = Arc::new(reweigh(&Arrow::uniform(&given.states).unwrap(), &given.masses).unwrap());
+        assert_eq!(one_pass(&given).as_ref(), Some(&by_hand(&given)[0]));
+        given.masses[0] = BigInt::from(2).pow(127).into();
+        assert_eq!(one_pass(&given), None);
     }
 
     /// If some points are drawn more often, how many are 1 is not a chain by itself.
