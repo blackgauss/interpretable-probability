@@ -82,3 +82,18 @@ The exact head refit improves training and hurts test loss here. Prefer direct c
 ## Legacy regression investigation
 
 The [initial repeat](nn-study/legacy.csv) under concurrent load took 0.247 and 1.082 s on tiny and small against 0.194 and 0.978 s initially. Both exceeded the 10% investigation threshold. The [paired follow-up](nn-study/paired.csv) alternated executable order by seed plus repeat parity, running adjacent pairs sequentially. Medians changed from 0.209 to 0.196 and 0.949 to 1.019 s. Median paired ratios were 0.971 and 1.006. The slowdown did not persist in matched runs. Exact training scores and reported validation and test losses matched across initial historical and updated binaries. The tiny seed 78 outlier (test loss over 10,000) was already present in the historical executable. Keep multiple seeds and held-out checks even for very small networks.
+
+## Final checkpoint replay
+
+After the independent large-offset test, 7085aa3 added a validation pass in original units. The [final 36 runs](nn-study/final.csv) include that cost. Run the direct 16-bit, 100-epoch command for each workload three times per seed, one process queue per seed. Every exact training loss matched the corresponding archived fraction. Run times vary with contention. The original 20.3× primary comparison stands, with a 22.0× ratio on this repeat against the same historical median.
+
+| Gate | Final median seconds [range] | Evidence | Result |
+| --- | ---: | --- | --- |
+| Shallow ≥2× at ≥95% validation gain | 0.314 [0.297–0.597] | 0.0000128 validation loss, threshold 4.206 | Pass |
+| Deep comparison | 0.396 [0.379–0.480] | 0.000112 validation loss | Pass |
+| 880 parameters | 0.814 [0.799–0.915] | 0.01209 test loss, full score independently reproduced | Pass |
+| 17,624 parameters | 13.163 [12.847–16.249] | 3.149 test loss, 106,024 KiB maximum RSS, exact export and training loss | Pass |
+
+The legacy example's full stdout still matched its audit hash. The CIFAR replay reproduced all four probe counts. The large run includes numerical training and full rational recovery. No global optimality or large-scale proof replay is claimed. See [independent verification](neural-verification.md) for the smaller compiled query.
+
+Search is the largest stage on the wide fixture. A future accelerator experiment could move batch products to a device while leaving rational recovery and proof checks on CPU. This study uses only the Rust CPU path and makes no GPU speed claim.

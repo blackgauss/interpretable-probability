@@ -1,5 +1,7 @@
 # Interpretable probability
 
+[Train a neural network](docs/learning/neural-training.md) · [Scaling measurements](docs/learning/nn-scaling-results.md)
+
 [Learn from a table](docs/learning/README.md) · [Native results and limitations](docs/learning/report.md)
 
 [Discover clusters](docs/cluster/README.md) · [Geometry and limitations](docs/cluster/report.md)
