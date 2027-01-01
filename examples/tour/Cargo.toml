@@ -1,0 +1,13 @@
+[workspace]
+[package]
+name = "iprob-tour"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+iprob = { path = "../../crates/iprob" }
+iprob-data = { path = "../../crates/iprob-data" }
+iprob-tabular = { path = "../../crates/iprob-tabular" }
+iprob-compiler = { path = "../../crates/iprob-compiler" }
+serde_json = "1"

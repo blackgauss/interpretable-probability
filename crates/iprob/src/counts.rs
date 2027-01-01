@@ -63,6 +63,9 @@ pub struct Counts {
 
 impl Counts {
     /// Counts with one row per point of `source`.
+    /// Each row must match the target size and the grand total may not
+    /// exceed 2^40. A zero row is valid here but has no empirical law.
+    /// The table is copied and takes one u64 per source-target pair.
     pub fn new(source: &Space, target: &Space, rows: &[Vec<u64>]) -> Result<Self> {
         if rows.len() != source.size() {
             return Err(Error::SizeMismatch { got: rows.len(), want: source.size() });
@@ -121,6 +124,16 @@ impl Counts {
 
     /// The share of each thing among the draws: the likeliest arrow, though not a
     /// certain one. Every row needs at least one draw.
+    /// A zero row returns an error even when other rows have support.
+    /// Repeated measurements from one source can still be dependent.
+    ///
+    /// ```
+    /// use iprob::{Counts, Space};
+    /// let lamp = Space::numbered("lamp", 2)?;
+    /// let sample = Counts::drawn(&lamp, &[4, 16])?;
+    /// assert_eq!(sample.frequencies()?.at(0)[1].to_string(), "4/5");
+    /// # Ok::<(), iprob::Error>(())
+    /// ```
     pub fn frequencies(&self) -> Result<Arrow> {
         let share = |row: &Vec<u64>| -> Result<Vec<Rational>> {
             let total: u64 = row.iter().sum();

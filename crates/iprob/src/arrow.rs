@@ -298,6 +298,21 @@ impl Arrow {
 
     /// Bayes' rule: the arrow from outcomes back to inputs, when the input has
     /// the distribution `prior`.
+    ///
+    /// Inspect [`Inverse::impossible`] before using a row. An outcome with
+    /// zero predictive probability has no uniquely determined posterior.
+    /// Its stored fallback is the input prior. A mismatched space returns
+    /// an error. Inversion visits each cell of the finite table.
+    ///
+    /// ```
+    /// use iprob::{Arrow, Space};
+    /// let x = Space::numbered("state", 2)?;
+    /// let y = Space::numbered("signal", 2)?;
+    /// let constant = Arrow::function(&x, &y, |_| 0)?;
+    /// let inverse = constant.invert(&Arrow::uniform(&x)?)?;
+    /// assert_eq!(inverse.impossible, vec![1]);
+    /// # Ok::<(), iprob::Error>(())
+    /// ```
     pub fn invert(&self, prior: &Arrow) -> Result<Inverse> {
         let p = self.prior(prior)?;
         let evidence = prior.then(self)?;

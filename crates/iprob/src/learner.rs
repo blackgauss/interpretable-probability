@@ -228,14 +228,16 @@ fn drawn(g: &mut ChaCha8Rng, n: u64, chances: &[f64]) -> Vec<u64> {
     let (mut out, mut left, mut rest) = (vec![0; chances.len()], n, chances.iter().sum::<f64>());
     for y in order {
         // of those that are left, jump from one hit to the next
-        let miss = (-chances[y] / rest).ln_1p(); // also right if the chance is tiny
-        let mut at = 0u64;
-        while chances[y] > 0.0 {
-            at = at.saturating_add(((g.random::<f64>().ln() / miss) as u64).saturating_add(1));
-            if at > left {
-                break;
+        if chances[y] > 0.0 {
+            let miss = (-chances[y] / rest).ln_1p(); // also right if the chance is tiny
+            let mut at = 0u64;
+            loop {
+                at = at.saturating_add(((g.random::<f64>().ln() / miss) as u64).saturating_add(1));
+                if at > left {
+                    break;
+                }
+                out[y] += 1;
             }
-            out[y] += 1;
         }
         left -= out[y];
         rest -= chances[y];
@@ -421,7 +423,13 @@ mod tests {
         assert!(class.predict(&split, &r(1, 2)).is_err()); // it knows nothing about z
     }
 
-    /// Something nearly impossible hardly ever comes, however small its chance is.
+    #[test]
+    fn sampling_at_the_count_limit_respects_zero_and_tiny_mass() {
+        let n = 1u64 << 40;
+        let counts = Counts::drawn(&Space::numbered("result", 3).unwrap(), &[0, 0, n]).unwrap();
+        assert_eq!(drawn(&mut rng(3), n, &[0.0, 1e-300, 1.0]), counts.rows()[0]);
+    }
+
     #[test]
     fn nearly_impossible_things_are_not_drawn() {
         let g = &mut rng(3);
