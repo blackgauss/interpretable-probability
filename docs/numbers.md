@@ -72,6 +72,34 @@ The number of regions grows fast. On a laptop (Ryzen 9 5900HS), 16 units on 2 in
 regions in about 2 seconds, and 8 units on 8 inputs give 256 in about 13. At most 20,000
 are allowed. Noise cannot pass through a cut yet.
 
+### How far apart two versions of a model are
+
+`differ` says whether two networks are the same. `cargo run --release --example compare_models`
+says how far apart they can get, and where. A network with 8 units learns the quality of red
+wines from 11 measurements, and then its weights are rounded to fewer bits:
+
+| bits | error on 320 unseen wines | furthest apart on 1,599 wines | on any input in the ranges |
+|---|---|---|---|
+| 16 | 0.412 | | |
+| 8 | 0.412 | 0.009 | between 0.037 and 0.039 |
+| 6 | 0.412 | 0.042 | between 0.135 and 0.136 |
+| 4 | 0.416 | 0.221 | between 0.760 and 0.762 |
+
+So a test cannot tell the version with 6 bits from the first, but there is an input for which
+they are 0.135 apart. The program prints the input for the version with 4 bits. The last column
+is proved: the lower number is what comes out at an input that was found, in fractions, and no
+input goes above the higher one. The search uses decimals to be fast, with a margin for all that
+rounding can do.
+
+This does not list regions, so it goes further than `differ`. On the same laptop each row takes
+less than a tenth of a second, and versions of a network with 16 units about a fifth of a second,
+or with 24 units one and a half. The search uses all processors, and gives the same answer on any
+number of them. The work still grows fast with the size. With 32 units, or two layers of 16, the
+two numbers were still apart after 10,000 steps in each direction: 1.09 and 1.20 for 32 units with
+4 bits, and 1.53 and 2.33 for the two layers. They hold then too, but say less. Two networks that
+were trained apart take much longer than two versions of one. The ranges also allow inputs that
+make no sense, like a wine that nobody could make.
+
 ## Training a small network
 
 `Network::learn` finds the weights from examples and gives a network that can be read as
