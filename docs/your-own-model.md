@@ -16,6 +16,9 @@ use iprob::{check, unseen, Arrow, Counts, Rational, Result, Space};
 fn same_for_all(counts: &Counts) -> Result<Arrow> {
     let results = counts.target().size();
     let all: u64 = counts.rows().iter().flatten().sum();
+    if all == 0 {
+        return Err(iprob::Error::Malformed("no observed results".into()));
+    }
     let share = |y: usize| {
         let seen: u64 = counts.rows().iter().map(|row| row[y]).sum();
         Rational::new(seen.into(), all.into())

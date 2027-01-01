@@ -1,6 +1,6 @@
 # Three questions you can run
 
-Start in the source root. Use the two fetch commands in the [README](../README.md) once while online. Then run `CARGO_NET_OFFLINE=true bash scripts/tour.sh`. This builds [a separate Cargo project](../examples/tour/src/main.rs), uses only declared public dependencies and checks all three answers. The shell script uses a temporary directory. To keep the artifacts, run the commands below in order from the source root, or replace `target/demo` with a new output path. Files of the same names are overwritten.
+Start in the source root. Use the two fetch commands in the [README](../README.md) once while online. Then run `CARGO_NET_OFFLINE=true bash scripts/tour.sh`. This builds [a separate Cargo project](../examples/tour/src/main.rs), uses only declared public dependencies and checks all three answers and the Rust code in the guides. The shell script uses a temporary directory. To keep the artifacts, run the commands below in order from the source root, or replace `target/demo` with a new output path. Files of the same names are overwritten.
 
 ## Would a second display help?
 

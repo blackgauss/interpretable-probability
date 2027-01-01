@@ -11,3 +11,4 @@ trap 'rm -rf -- "$out"' EXIT
 "$bin" query "$out"
 "$bin" verify "$out"
 "$bin" legacy
+cargo test --release --locked --manifest-path examples/tour/Cargo.toml --doc
