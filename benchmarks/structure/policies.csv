@@ -1,0 +1,76 @@
+case,execution_refusal,nll,policy,seed,winner,cold,reuse,hits,refused
+har,,0.330869137,open,1,flat4,18479,17221,0,0
+har,,0.348052292,local4,1,flat2,10043,174,9,0
+har,,0.332481619,pair,1,flat3,17010,243,12,1
+har,too long: this takes 60 operations; the limit is 40,0.362858586,broad,1,observed,1370,137,3,10
+har,too long: this takes 224 operations; the limit is 128,0.332481619,broad128,1,flat3,17149,277,12,1
+har,,0.320493604,open,2,flat3,17446,16649,0,0
+har,,0.35016726,local4,2,observed,9155,194,9,0
+har,,0.320493604,pair,2,flat3,15946,193,11,2
+har,too long: this takes 72 operations; the limit is 40,0.340719272,broad,2,random,1907,137,3,10
+har,too long: this takes 224 operations; the limit is 128,0.320493604,broad128,2,flat3,18140,471,12,1
+har,,0.314611048,open,3,flat3,19160,17070,0,0
+har,,0.323685802,local4,3,flat2,11162,221,9,0
+har,too long: this takes 44 operations; the limit is 40,0.313655156,pair,3,flat4,16117,273,12,1
+har,too long: this takes 48 operations; the limit is 40,0.337994307,broad,3,observed,1896,162,3,10
+har,too long: this takes 304 operations; the limit is 128,0.313655156,broad128,3,flat4,17940,308,12,1
+overlap,,0.416685923,open,1,shared,27994,29600,0,0
+overlap,,0.460296789,local4,1,tetrad,18899,329,8,0
+overlap,,0.416685923,pair,1,shared,27430,711,12,1
+overlap,too long: this takes 72 operations; the limit is 40,0.494947616,broad,1,observed,10038,324,6,7
+overlap,too long: this takes 152 operations; the limit is 128,0.416685923,broad128,1,shared,26072,482,12,1
+overlap,,0.440252389,open,2,shared,31164,31032,0,0
+overlap,,0.482331366,local4,2,tetrad,17782,300,8,0
+overlap,,0.440252389,pair,2,shared,24917,415,11,2
+overlap,too long: this takes 72 operations; the limit is 40,0.524437835,broad,2,distance,4159,222,4,9
+overlap,too long: this takes 136 operations; the limit is 128,0.440252389,broad128,2,shared,28539,540,12,1
+overlap,,0.433904556,open,3,shared,35344,32496,0,0
+overlap,,0.477496477,local4,3,tetrad,21263,417,8,0
+overlap,,0.433904556,pair,3,shared,25352,449,11,2
+overlap,too long: this takes 72 operations; the limit is 40,0.522510417,broad,3,merge,3742,268,3,10
+overlap,too long: this takes 152 operations; the limit is 128,0.433904556,broad128,3,shared,30627,528,12,1
+tree,,0.447237226,open,1,tetrad,88014,85970,0,0
+tree,,0.447237226,local4,1,tetrad,66146,423,9,0
+tree,,0.447237226,pair,1,tetrad,78506,490,11,1
+tree,too long: this takes 72 operations; the limit is 40,0.509228499,broad,1,observed,2128,223,3,9
+tree,too long: this takes 136 operations; the limit is 128,0.447237226,broad128,1,tetrad,89027,508,12,0
+tree,,0.423349012,open,2,split,83050,79995,0,0
+tree,,0.423349012,local4,2,split,64469,434,9,0
+tree,,0.423349012,pair,2,split,68842,452,11,1
+tree,too long: this takes 48 operations; the limit is 40,0.684023861,broad,2,triple,1549,192,2,10
+tree,too long: this takes 160 operations; the limit is 128,0.423349012,broad128,2,split,80081,671,12,0
+tree,,0.435799157,open,3,tetrad,105821,103569,0,0
+tree,,0.435799157,local4,3,tetrad,78346,759,9,0
+tree,,0.458887804,pair,3,merge,56754,477,7,5
+tree,too long: this takes 48 operations; the limit is 40,0.673132733,broad,3,triple,1485,261,2,10
+tree,too long: this takes 148 operations; the limit is 128,0.435799157,broad128,3,tetrad,104334,762,12,0
+parity,,0.600258378,open,1,triple,11525,11010,0,0
+parity,,0.671839158,local4,1,flat2,3912,234,9,0
+parity,,0.600258378,pair,1,triple,10787,356,12,1
+parity,too long: this takes 48 operations; the limit is 40,0.600258378,broad,1,triple,2916,267,9,4
+parity,,0.600258378,broad128,1,triple,9645,380,12,1
+parity,,0.598214063,open,2,triple,10561,11558,0,0
+parity,,0.678410941,local4,2,flat2,4078,282,9,0
+parity,,0.598214063,pair,2,triple,9925,371,12,1
+parity,too long: this takes 48 operations; the limit is 40,0.598214063,broad,2,triple,3190,304,9,4
+parity,,0.598214063,broad128,2,triple,9999,402,12,1
+parity,,0.597931409,open,3,triple,10387,10289,0,0
+parity,,0.675956294,local4,3,flat2,4322,279,9,0
+parity,,0.597931409,pair,3,triple,10147,359,12,1
+parity,too long: this takes 48 operations; the limit is 40,0.597931409,broad,3,triple,2834,286,9,4
+parity,,0.597931409,broad128,3,triple,11408,458,12,1
+noise,,0.693203542,open,1,independent,22976,24204,0,0
+noise,,0.693203542,local4,1,independent,7957,293,9,0
+noise,,0.693203542,pair,1,independent,20066,422,12,1
+noise,too long: this takes 48 operations; the limit is 40,0.693203542,broad,1,independent,3926,367,9,4
+noise,,0.693203542,broad128,1,independent,20883,395,12,1
+noise,,0.694282214,open,2,independent,22035,24755,0,0
+noise,,0.694282214,local4,2,independent,8344,285,9,0
+noise,,0.694282214,pair,2,independent,22970,383,12,1
+noise,too long: this takes 48 operations; the limit is 40,0.694282214,broad,2,independent,3679,304,9,4
+noise,,0.694282214,broad128,2,independent,20484,401,12,1
+noise,,0.69377716,open,3,independent,22965,25237,0,0
+noise,,0.69377716,local4,3,independent,9360,578,9,0
+noise,,0.69377716,pair,3,independent,22238,409,12,1
+noise,too long: this takes 48 operations; the limit is 40,0.69377716,broad,3,independent,4320,339,9,4
+noise,,0.69377716,broad128,3,independent,21597,456,12,1

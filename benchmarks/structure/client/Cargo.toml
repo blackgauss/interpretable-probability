@@ -1,0 +1,11 @@
+[workspace]
+[package]
+name = "structure-client"
+edition = "2021"
+version = "0.1.0"
+publish = false
+[dependencies]
+iprob-structure = { path = "../../../crates/iprob-structure" }
+iprob-compiler = { path = "../../../crates/iprob-compiler" }
+iprob = { path = "../../../crates/iprob" }
+serde_json = "1"

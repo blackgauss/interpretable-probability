@@ -134,7 +134,7 @@ struct Room {
     tables: Tables,
     slopes: Tables,
     product: Vec<f64>,
-    scales: Vec<f64>,
+    scales: Vec<(f64, f64)>,
     before: Vec<f64>,
 }
 
@@ -156,10 +156,24 @@ impl Plan {
         scales.clear();
         for (k, step) in self.steps.iter().enumerate() {
             product.clear();
-            product.resize(step.maps[0].len(), 1.0);
-            for (&t, map) in step.inputs.iter().zip(&step.maps) {
-                let table = &tables[t];
-                product.iter_mut().zip(map).for_each(|(o, &i)| *o *= table[i]);
+            // A star can have thousands of siblings. Rescale *before* their
+            // product vanishes, then differentiate with the same fixed scale.
+            let mut shift = 0.0;
+            if step.inputs.len() > 40 {
+                for cell in 0..step.maps[0].len() {
+                    product.push(step.inputs.iter().zip(&step.maps).map(|(&t, map)| tables[t][map[cell]].ln()).sum());
+                }
+                shift = product.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                if !shift.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                product.iter_mut().for_each(|p| *p = (*p - shift).exp());
+            } else {
+                product.resize(step.maps[0].len(), 1.0);
+                for (&t, map) in step.inputs.iter().zip(&step.maps) {
+                    let table = &tables[t];
+                    product.iter_mut().zip(map).for_each(|(o, &i)| *o *= table[i]);
+                }
             }
             let out = &mut tables[self.loads.len() + k];
             out.clear();
@@ -170,8 +184,8 @@ impl Plan {
                 return f64::NEG_INFINITY;
             }
             out.iter_mut().for_each(|o| *o /= scale);
-            log += scale.ln();
-            scales.push(scale);
+            log += scale.ln() + shift;
+            scales.push((scale, shift));
         }
         log += self.ends.iter().map(|&t| tables[t][0].ln()).sum::<f64>();
         let Some((counts, weight)) = counts.filter(|_| log > f64::NEG_INFINITY) else { return log };
@@ -189,8 +203,19 @@ impl Plan {
             before.resize(n + 1, 1.0);
             for cell in 0..step.maps[0].len() {
                 let value = |j: usize| tables[step.inputs[j]][step.maps[j][cell]];
+                let mut after = out[cell / step.inner] / scales[k].0;
+                if n > 40 {
+                    let log_product = (0..n).map(|j| value(j).ln()).sum::<f64>();
+                    // A zero product contributes no expected uses.
+                    if log_product.is_finite() {
+                        let mass = (log_product - scales[k].1).exp() * after;
+                        for j in 0..n {
+                            slopes[step.inputs[j]][step.maps[j][cell]] += mass / value(j);
+                        }
+                    }
+                    continue;
+                }
                 (0..n).for_each(|j| before[j + 1] = before[j] * value(j));
-                let mut after = out[cell / step.inner] / scales[k];
                 for j in (0..n).rev() {
                     slopes[step.inputs[j]][step.maps[j][cell]] += before[j] * after;
                     after *= value(j);
@@ -225,8 +250,11 @@ impl HiddenClass {
     /// Hidden groups: everything in `seen` depends on the group and on nothing else.
     pub fn mixture(group: &Space, seen: &[Space]) -> Result<Self> {
         let name = group.name();
-        let class = ModelClass::new().with(group, &[])?;
-        seen.iter().try_fold(class, |class, s| class.with(s, &[&name]))?.hide(&[&name])
+        let mut class = ModelClass::new().with(group, &[])?;
+        for space in seen {
+            class.push(space, &[&name])?;
+        }
+        class.hide(&[&name])
     }
 
     /// Hidden Markov models: a chain of hidden states as in [`ModelClass::chain`], and
@@ -270,7 +298,22 @@ impl HiddenClass {
 
     /// Work out how to add up the hidden values when the first `length` seen variables
     /// are known.
+    #[cfg(test)]
     fn plan(&self, length: usize) -> Result<Plan> {
+        self.limited_plan(length, &mut 8_000_000)
+    }
+
+    fn plans(&self, lengths: BTreeSet<usize>) -> Result<BTreeMap<usize, Plan>> {
+        // Shared by all prefixes. Each allocated index is a machine word.
+        let mut remaining = 8_000_000;
+        lengths.into_iter().map(|n| Ok((n, self.limited_plan(n, &mut remaining)?))).collect()
+    }
+
+    fn limited_plan(&self, length: usize, remaining: &mut usize) -> Result<Plan> {
+        let mut charge = |entries: usize| -> Result<()> {
+            *remaining = remaining.checked_sub(entries).ok_or_else(|| Error::Malformed("hidden index budget exceeded".into()))?;
+            Ok(())
+        };
         let variables = &self.class.shape.variables;
         let size = |v: usize| variables[v].space.size();
         let seen: Vec<usize> = (0..variables.len()).filter(|&v| !self.hidden[v]).take(length).collect();
@@ -283,6 +326,9 @@ impl HiddenClass {
         let mut overs: Vec<Vec<usize>> = vec![];
         let mut loads = vec![];
         for &v in &needed {
+            let entries = variables[v].causes.iter().chain([&v]).filter(|&&u| self.hidden[u])
+                .fold(1usize, |n, &u| n.saturating_mul(size(u)));
+            charge(entries)?;
             let mut by = 1;
             let (mut cut, mut over, mut cells) = (vec![], vec![], vec![0]);
             for &u in variables[v].causes.iter().chain([&v]).rev() {
@@ -310,6 +356,8 @@ impl HiddenClass {
             let mut over: Vec<usize> = around.into_iter().filter(|&u| u != v).collect();
             over.push(v);
             let (inputs, rest): (Vec<usize>, Vec<usize>) = live.iter().partition(|&&t| overs[t].contains(&v));
+            let entries = over.iter().fold(inputs.len(), |n, &u| n.saturating_mul(size(u)));
+            charge(entries)?;
             let maps = inputs
                 .iter()
                 .map(|&t| {
@@ -351,7 +399,7 @@ impl HiddenClass {
             return Err(Error::Malformed("there are no cases".into()));
         }
         let lengths: BTreeSet<usize> = different.iter().map(|(c, _)| c.len()).collect();
-        let plans = lengths.into_iter().map(|n| Ok((n, self.plan(n)?))).collect::<Result<_>>()?;
+        let plans = self.plans(lengths)?;
         let total = different.iter().map(|(_, n)| n).sum();
         Ok(Cases { different, plans, total })
     }
@@ -436,12 +484,104 @@ impl HiddenClass {
     /// The best end of a climb from each of `tries` random starts, the rounds it took and
     /// whether it settled. `extra` is added to how often each entry was used.
     fn climb(&self, cases: &Cases, extra: f64, tries: usize, seed: u64) -> Result<(Tables, usize, bool)> {
-        const ROUNDS: usize = 2_000;
+        self.climb_until(cases, extra, tries, seed, 2_000)
+    }
+
+    /// Per-row log probabilities in input order, reusing one elimination plan per prefix length.
+    pub fn log_probabilities(&self, model: &Diagram, rows: &[Vec<usize>]) -> Result<Vec<f64>> {
+        let arrows = self.arrows(model)?;
+        let seen: Vec<_> = self.class.shape.variables.iter().zip(&self.hidden)
+            .filter(|(_, h)| !**h).map(|(v, _)| v.space.size()).collect();
+        if rows.is_empty() || rows.iter().any(|r| r.len() > seen.len() || r.iter().zip(&seen).any(|(x, n)| x >= n)) {
+            return Err(Error::Malformed("expected valid observations".into()));
+        }
+        // Score in input order. No pattern copies or grouping for one pass.
+        let lengths: BTreeSet<_> = rows.iter().map(Vec::len).collect();
+        let plans = self.plans(lengths)?;
+        Ok(rows.par_iter().map_init(Room::default, |room, row| plans[&row.len()].run(&arrows, row, None, room)).collect())
+    }
+
+    /// Fit sparse observations with a half-count per entry and a per-start round limit.
+    /// Returns the positive rounded diagram, rounds, convergence flag and maximum
+    /// absolute change in any entry from the winning numerical parameters.
+    pub fn learn_smoothed(&self, rows: &[Vec<usize>], tries: usize, seed: u64, limit: usize)
+        -> Result<(Diagram, usize, bool, f64)>
+    {
+        if !(1..=2000).contains(&limit) || !(1..=64).contains(&tries) {
+            return Err(Error::Malformed("expected 1–2000 rounds and 1–64 starts".into()));
+        }
+        let cases = self.cases(rows)?;
+        let (tables, rounds, settled) = self.climb_until(&cases, 0.5, tries, seed, limit)?;
+        self.export(tables, rounds, settled)
+    }
+
+    /// Half-count EM as in [`HiddenClass::learn_smoothed`], with complete observations
+    /// and positive integer multiplicities summing to at most 2^53. Each pattern is
+    /// contracted once per round. The optional previously fitted diagram seeds the first
+    /// start with its positive mechanisms having identical named output and ordered parent
+    /// spaces. New or incompatible mechanisms start randomly. Names must have consistent
+    /// interpretation across fits. All posterior counts are recomputed globally.
+    pub fn learn_weighted(&self, rows: &[Vec<usize>], weights: &[u64], tries: usize, seed: u64,
+        limit: usize, warm: Option<&Diagram>) -> Result<(Diagram, usize, bool, f64)>
+    {
+        let variables = &self.class.shape.variables;
+        let seen: Vec<_> = variables.iter().zip(&self.hidden).filter(|(_, h)| !**h).map(|(v, _)| v.space.size()).collect();
+        if !(1..=2000).contains(&limit) || !(1..=64).contains(&tries) || weights.len() != rows.len()
+            || weights.contains(&0) || weights.iter().fold(0u64, |a, &b| a.saturating_add(b)) > 1 << 53
+        {
+            return Err(Error::Malformed("invalid EM limits or multiplicities".into()));
+        }
+        let mut different = BTreeMap::new();
+        for (row, &n) in rows.iter().zip(weights) {
+            if row.len() != seen.len() || row.iter().zip(&seen).any(|(x, n)| x >= n) {
+                return Err(Error::Malformed("expected complete observations".into()));
+            }
+            *different.entry(row).or_insert(0.0) += n as f64;
+        }
+        let cases = self.planned(different.into_iter().map(|(r, n)| (r.clone(), n)).collect())?;
+        let (tables, rounds, settled) = self.optimize(&cases, 0.5, tries, seed, limit, warm)?;
+        self.export(tables, rounds, settled)
+    }
+
+    fn export(&self, tables: Tables, rounds: usize, settled: bool) -> Result<(Diagram, usize, bool, f64)> {
+        let model = self.rounded(&tables, 1)?;
+        let exported = self.arrows(&model)?;
+        let mut drift = 0.0_f64;
+        for (i, &a) in self.class.same.iter().enumerate() {
+            for (p, q) in tables[a].iter().zip(&exported[i]) {
+                drift = drift.max((p - q).abs());
+            }
+        }
+        Ok((model, rounds, settled, drift))
+    }
+
+    fn climb_until(&self, cases: &Cases, extra: f64, tries: usize, seed: u64, limit: usize) -> Result<(Tables, usize, bool)> {
+        self.optimize(cases, extra, tries, seed, limit, None)
+    }
+
+    fn optimize(&self, cases: &Cases, extra: f64, tries: usize, seed: u64, limit: usize,
+        warm: Option<&Diagram>) -> Result<(Tables, usize, bool)> {
         let g = &mut ChaCha8Rng::seed_from_u64(seed);
-        let starts: Vec<Tables> = (0..tries).map(|_| self.start(g)).collect();
+        let starts = (0..tries).map(|i| {
+            let mut tables = self.start(g);
+            if let Some(model) = warm.filter(|_| i == 0) {
+                let old: BTreeMap<_, _> = model.variables.iter().map(|v| (v.space.name(), v)).collect();
+                for (v, table) in self.class.shape.variables.iter().zip(&mut tables) {
+                    if let Some(u) = old.get(&v.space.name()) {
+                        if v.space == u.space && v.arrow.source() == u.arrow.source() {
+                            let values: Vec<_> = u.arrow.kernel().rows().iter().flatten().map(rat_f64).collect();
+                            if values.iter().all(|&x| x > 0.0 && x.is_finite()) {
+                                *table = values;
+                            }
+                        }
+                    }
+                }
+            }
+            tables
+        });
         let one = |mut arrows: Tables| {
             let mut before = f64::NEG_INFINITY;
-            for round in 0..ROUNDS {
+            for round in 0..limit {
                 let (score, counts) = self.expect(&arrows, cases);
                 let score = score + self.favour(&arrows, extra) / cases.total;
                 if score - before < 1e-10 {
@@ -450,10 +590,9 @@ impl HiddenClass {
                 before = score;
                 self.correct(&mut arrows, &counts, extra);
             }
-            (self.average(&arrows, cases) + self.favour(&arrows, extra) / cases.total, arrows, ROUNDS, false)
+            (self.average(&arrows, cases) + self.favour(&arrows, extra) / cases.total, arrows, limit, false)
         };
-        let ends: Vec<_> = starts.into_iter().map(one).collect();
-        let best = ends.into_iter().reduce(|a, b| if b.0 > a.0 { b } else { a });
+        let best = starts.map(one).reduce(|a, b| if b.0 > a.0 { b } else { a });
         let (_, arrows, rounds, settled) = best.ok_or_else(|| Error::Malformed("it needs at least one try".into()))?;
         Ok((arrows, rounds, settled))
     }
@@ -737,6 +876,65 @@ mod tests {
 
     fn two(name: &str) -> Space {
         Space::numbered(name, 2).unwrap()
+    }
+
+    #[test]
+    fn sparse_multiplicity_and_budget() {
+        let class = HiddenClass::mixture(&two("h"), &[two("a"), two("b")]).unwrap();
+        let data = [vec![0, 1], vec![1, 1], vec![0, 0]];
+        let expanded = [data[0].clone(), data[0].clone(), data[1].clone(), data[2].clone()];
+        let weighted = class.learn_weighted(&data, &[2, 1, 1], 1, 123, 5, None).unwrap();
+        assert_eq!(weighted, class.learn_smoothed(&expanded, 1, 123, 5).unwrap());
+        let full = ModelClass::new().with(&two("a"), &[]).unwrap().with(&two("b"), &["a"]).unwrap();
+        assert_eq!(full.learn_weighted(&data, &[2, 1, 1], &rat_one()).unwrap(), full.learn(&expanded, &rat_one()).unwrap());
+        for weights in [vec![1, 2], vec![1, 0, 1], vec![u64::MAX, 1, 1]] {
+            assert!(class.learn_weighted(&data, &weights, 1, 123, 5, None).is_err());
+            assert!(full.learn_weighted(&data, &weights, &rat_one()).is_err());
+        }
+        assert!(class.limited_plan(2, &mut 2).is_err());
+        assert!(class.limited_plan(2, &mut 7).is_err());
+    }
+
+    #[test]
+    fn distant_posterior_changes_after_local_edit() {
+        let law = [split(r(9, 10)), split(r(1, 10))];
+        let mut d = Diagram::new().with(&two("h"), &[], &[split(r(1, 2))]).unwrap();
+        d.push(&two("k"), &["h"], &law).unwrap();
+        d.push(&two("a"), &["h"], &law).unwrap();
+        d.push(&two("b"), &["k"], &law).unwrap();
+        let class = ModelClass::of(&d).unwrap().hide(&["h", "k"]).unwrap();
+        let rows = [vec![0, 0]];
+        let cases = class.cases(&rows).unwrap();
+        let expected = |model: &Diagram| {
+            let mut params = class.arrows(model).unwrap();
+            let (_, counts) = class.expect(&params, &cases);
+            let posterior = model.given(&[("a", "0"), ("b", "0")], &["h"]).unwrap();
+            assert!((counts[0][0] - rat_f64(&posterior.at(0)[0])).abs() < 1e-12);
+            class.correct(&mut params, &counts, 0.5);
+            let model_after = class.learn_weighted(&rows, &[1], 1, 1, 1, Some(model)).unwrap().0;
+            assert_eq!(class.rounded(&params, 1).unwrap(), model_after);
+            counts[0][0]
+        };
+        let edited = d.replace("b", &["k"], &[law[1].clone(), law[0].clone()]).unwrap();
+        assert!((expected(&d) - expected(&edited)).abs() > 0.1);
+    }
+
+    #[test]
+    fn star_avoids_underflow_and_expansion() {
+        let width = 1024;
+        let mut shape = ModelClass::new().with(&two("h"), &[]).unwrap();
+        for i in 0..width {
+            shape.push(&two(&format!("x{i}")), &["h"]).unwrap();
+        }
+        let class = shape.hide(&["h"]).unwrap();
+        let rows = [vec![0; width]];
+        let model = shape.make(|i| Ok(if i == 0 { vec![split(r(1, 2))] } else { vec![split(r(1, 4)); 2] })).unwrap();
+        let expected = (0.25f64).ln() * width as f64;
+        let logs = class.log_probabilities(&model, &rows).unwrap();
+        assert!((logs[0] - expected).abs() < 1e-9);
+        let learned = class.learn_weighted(&rows, &[1_000_000], 1, 777, 1, Some(&model)).unwrap().0;
+        assert_eq!(learned.mechanism("h").unwrap().at(0), split(r(1, 2)));
+        assert!(learned.mechanism("x0").unwrap().at(0)[0] > r(999, 1000));
     }
 
     /// Counts say the same as the cases one by one, bit for bit, also when other variables

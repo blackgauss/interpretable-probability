@@ -4,6 +4,8 @@
 
 [Original results and boundaries](report.md) · [Architecture](architecture.md) · [Benchmark](../../benchmarks/learning/RESULTS.md) · [Interactive wine model](../../benchmarks/empirical/wine.html)
 
+[Native structure learning](../../crates/iprob-structure/README.md) · [Compiled questions](../../crates/iprob-compiler/README.md) · [Structure discovery benchmarks](../../benchmarks/structure/README.md)
+
 Start with one fitted tree when you want a short explanation. Try several feature subsets for better prediction. Both models return the training evidence behind their answers.
 
 ## Run locally

@@ -18,3 +18,5 @@ serde_json = { workspace = true, features = ["arbitrary_precision"] }
 
 [dev-dependencies]
 iprob-symmetry = { path = "../iprob-symmetry" }
+iprob-compiler = { path = "../iprob-compiler" }
+iprob-structure = { path = "../iprob-structure" }

@@ -19,35 +19,28 @@ mod support;
 
 // The files of the compiler, as they are. They call each other `crate::plan` and so on, so they
 // have to keep these names here. Only its `bench` has another one.
-#[allow(dead_code)]
-#[path = "../compile_exactly/expr.rs"]
-mod expr;
-#[allow(dead_code)]
-#[path = "../compile_exactly/finite.rs"]
-mod finite;
-#[allow(dead_code)]
-#[path = "../compile_exactly/fixtures.rs"]
-mod fixtures;
-#[allow(dead_code)]
-#[path = "../compile_exactly/neural.rs"]
-mod neural;
-#[allow(dead_code)]
-#[path = "../compile_exactly/plan.rs"]
-mod plan;
-#[allow(dead_code)]
-#[path = "../compile_exactly/repeat.rs"]
-mod repeat;
+#[allow(unused_imports)]
+use iprob_compiler::expr;
+#[allow(unused_imports)]
+use iprob_compiler::finite;
+#[allow(unused_imports)]
+use iprob_compiler::fixtures;
+#[allow(unused_imports)]
+use iprob_compiler::neural;
+#[allow(unused_imports)]
+use iprob_compiler::plan;
+#[allow(unused_imports)]
+use iprob_compiler::repeat;
 #[allow(dead_code)]
 #[path = "../compile_exactly/bench.rs"]
 mod runner;
-#[allow(dead_code)]
-#[path = "../compile_exactly/verify.rs"]
-mod verify;
+#[allow(unused_imports)]
+use iprob_compiler::verify;
 
 use iprob::{Arrow, Rational, Space};
 use iprob_symmetry::quotient::{factor, Factored};
 use iprob_symmetry::Partition;
-use plan::{refuse, Code, Outcome, Refusal};
+use plan::{refuse, Code, Outcome};
 use std::path::Path;
 use support::{between, composed, positive};
 
@@ -75,11 +68,6 @@ fn main() -> Outcome<()> {
 }
 
 /// The errors of the symmetry package, for `?`.
-impl From<iprob_symmetry::Error> for Refusal {
-    fn from(why: iprob_symmetry::Error) -> Self {
-        Self { code: Code::Malformed, why: why.to_string() }
-    }
-}
 
 /// An error unless `holds`. For checks that have to pass.
 fn require(holds: bool, what: &str) -> Outcome<()> {

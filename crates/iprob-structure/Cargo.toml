@@ -1,0 +1,17 @@
+[package]
+name = "iprob-structure"
+description = "Bounded discovery and evaluation of finite probability diagrams"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+iprob = { path = "../iprob" }
+iprob-symmetry = { path = "../iprob-symmetry" }
+iprob-learning = { path = "../iprob-learning" }
+iprob-data = { path = "../iprob-data" }
+iprob-compiler = { path = "../iprob-compiler" }
+rand.workspace = true
+rand_chacha.workspace = true
+serde_json.workspace = true

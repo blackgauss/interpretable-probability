@@ -47,6 +47,11 @@ pub struct Diagram {
 }
 
 impl Diagram {
+    /// Stored local mechanism including unreachable parent rows.
+    pub fn mechanism(&self, name: &str) -> Result<&Arrow> {
+        Ok(&self.variables[self.find(name)?].arrow)
+    }
+
     /// A diagram without variables.
     pub fn new() -> Self {
         Self::default()
@@ -55,15 +60,23 @@ impl Diagram {
     /// The diagram with one more variable, named after its space. `rows` has one
     /// row per combination of values of the causes, the last varying fastest.
     pub fn with(&self, space: &Space, causes: &[&str], rows: &[Vec<Rational>]) -> Result<Self> {
+        let mut out = self.clone();
+        out.push(space, causes, rows)?;
+        Ok(out)
+    }
+
+    /// Append as in [`Diagram::with`] without cloning the existing mechanisms.
+    /// Invalid input leaves the diagram unchanged.
+    pub fn push(&mut self, space: &Space, causes: &[&str], rows: &[Vec<Rational>]) -> Result<()> {
         if space.factors() != 1 {
             return Err(Error::Malformed(format!("a variable has one factor, unlike `{}`", space.name())));
         }
         if self.find(&space.name()).is_ok() {
             return Err(Error::Malformed(format!("there is a `{}` already", space.name())));
         }
-        let mut out = self.clone();
-        out.variables.push(self.variable(space, causes, rows, self.variables.len())?);
-        Ok(out)
+        let variable = self.variable(space, causes, rows, self.variables.len())?;
+        self.variables.push(variable);
+        Ok(())
     }
 
     fn variable(&self, space: &Space, causes: &[&str], rows: &[Vec<Rational>], at: usize) -> Result<Variable> {

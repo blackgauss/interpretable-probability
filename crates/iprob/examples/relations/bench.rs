@@ -413,12 +413,12 @@ const SOURCES: [(&str, &str); 14] = [
     ("relations/oracle.rs", include_str!("oracle.rs")),
     ("relations/support.rs", include_str!("support.rs")),
     ("compile_exactly/bench.rs", include_str!("../compile_exactly/bench.rs")),
-    ("compile_exactly/expr.rs", include_str!("../compile_exactly/expr.rs")),
-    ("compile_exactly/finite.rs", include_str!("../compile_exactly/finite.rs")),
-    ("compile_exactly/neural.rs", include_str!("../compile_exactly/neural.rs")),
-    ("compile_exactly/plan.rs", include_str!("../compile_exactly/plan.rs")),
-    ("compile_exactly/repeat.rs", include_str!("../compile_exactly/repeat.rs")),
-    ("compile_exactly/verify.rs", include_str!("../compile_exactly/verify.rs")),
+    ("compile_exactly/expr.rs", include_str!("../../../iprob-compiler/src/expr.rs")),
+    ("compile_exactly/finite.rs", include_str!("../../../iprob-compiler/src/finite.rs")),
+    ("compile_exactly/neural.rs", include_str!("../../../iprob-compiler/src/neural.rs")),
+    ("compile_exactly/plan.rs", include_str!("../../../iprob-compiler/src/plan.rs")),
+    ("compile_exactly/repeat.rs", include_str!("../../../iprob-compiler/src/repeat.rs")),
+    ("compile_exactly/verify.rs", include_str!("../../../iprob-compiler/src/verify.rs")),
 ];
 
 pub fn sources() -> Outcome<Value> {

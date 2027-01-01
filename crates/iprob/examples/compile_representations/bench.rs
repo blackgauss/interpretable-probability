@@ -418,14 +418,14 @@ pub const SOURCES: [(&str, &str); 25] = [
     ("tests.rs", include_str!("tests.rs")),
     ("verify.rs", include_str!("verify.rs")),
     ("work.rs", include_str!("work.rs")),
-    ("compile_exactly/expr.rs", include_str!("../compile_exactly/expr.rs")),
-    ("compile_exactly/finite.rs", include_str!("../compile_exactly/finite.rs")),
-    ("compile_exactly/fixtures.rs", include_str!("../compile_exactly/fixtures.rs")),
-    ("compile_exactly/neural.rs", include_str!("../compile_exactly/neural.rs")),
-    ("compile_exactly/plan.rs", include_str!("../compile_exactly/plan.rs")),
-    ("compile_exactly/repeat.rs", include_str!("../compile_exactly/repeat.rs")),
+    ("compile_exactly/expr.rs", include_str!("../../../iprob-compiler/src/expr.rs")),
+    ("compile_exactly/finite.rs", include_str!("../../../iprob-compiler/src/finite.rs")),
+    ("compile_exactly/fixtures.rs", include_str!("../../../iprob-compiler/src/fixtures.rs")),
+    ("compile_exactly/neural.rs", include_str!("../../../iprob-compiler/src/neural.rs")),
+    ("compile_exactly/plan.rs", include_str!("../../../iprob-compiler/src/plan.rs")),
+    ("compile_exactly/repeat.rs", include_str!("../../../iprob-compiler/src/repeat.rs")),
     ("compile_exactly/bench.rs", include_str!("../compile_exactly/bench.rs")),
-    ("compile_exactly/verify.rs", include_str!("../compile_exactly/verify.rs")),
+    ("compile_exactly/verify.rs", include_str!("../../../iprob-compiler/src/verify.rs")),
 ];
 
 /// The most time and memory of a process.

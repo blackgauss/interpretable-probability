@@ -68,10 +68,10 @@ pub const SOURCES: [(&str, &str); 13] = [
 /// The files of `compile_exactly` that are used here, as they are.
 const COMPILER: [(&str, &str); 5] = [
     ("compile_exactly/bench.rs", include_str!("../compile_exactly/bench.rs")),
-    ("compile_exactly/expr.rs", include_str!("../compile_exactly/expr.rs")),
-    ("compile_exactly/finite.rs", include_str!("../compile_exactly/finite.rs")),
-    ("compile_exactly/plan.rs", include_str!("../compile_exactly/plan.rs")),
-    ("compile_exactly/verify.rs", include_str!("../compile_exactly/verify.rs")),
+    ("compile_exactly/expr.rs", include_str!("../../../iprob-compiler/src/expr.rs")),
+    ("compile_exactly/finite.rs", include_str!("../../../iprob-compiler/src/finite.rs")),
+    ("compile_exactly/plan.rs", include_str!("../../../iprob-compiler/src/plan.rs")),
+    ("compile_exactly/verify.rs", include_str!("../../../iprob-compiler/src/verify.rs")),
 ];
 
 const COUNTED: &str = ", counted";
