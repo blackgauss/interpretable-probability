@@ -1,6 +1,6 @@
 # Frozen factorization study, 2026-12-31
 
-Base 8885ae7b17105eb16ac0b3115c3f227376b1cbaf on codex/factorization. Ryzen 9 5900HS, bounded release runs. No core replacement or new crate planned. No sample-based tuning on confirmation results. Changes after this commit must be disclosed.
+Base 8885ae7b17105eb16ac0b3115c3f227376b1cbaf. Ryzen 9 5900HS, bounded release runs. No core replacement or new crate planned. No sample-based tuning on confirmation results. Changes after this commit must be disclosed.
 
 ## Audit
 

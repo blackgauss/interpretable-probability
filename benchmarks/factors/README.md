@@ -1,6 +1,6 @@
 # Learning sparse explanations from anonymous measurements
 
-Research examples on codex/factorization, based on 8885ae7. See [the frozen design](protocol.md), [data](data.md), [identifiability and temporal controls](controls.md), [compiler contract](compiler.md) and [all scores](results.csv).
+Research examples, based on 8885ae7. See [the frozen design](protocol.md), [data](data.md), [identifiability and temporal controls](controls.md), [compiler contract](compiler.md) and [all scores](results.csv).
 
 ## Reproduce
 
