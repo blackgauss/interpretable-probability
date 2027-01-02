@@ -27,8 +27,8 @@ use crate::{rat_int, rat_one, rat_zero, Error, Rational, Result};
 
 type Matrix = Vec<Vec<Rational>>;
 
-/// More numbers than this on one side are refused.
-const WIDEST: usize = 300;
+/// Maximum input or output dimension of a materialized Gaussian arrow.
+pub const WIDEST: usize = 300;
 
 /// An arrow `x -> A x + b + noise` between named numbers.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -274,6 +274,23 @@ impl Gauss {
             }
             select.push(i);
         }
+        self.route_then(&(0..n).collect::<Vec<_>>(), &select, next)
+    }
+
+    /// Retain selected outputs and append a channel applied to indexed outputs.
+    /// Equivalent to wiring followed by identity beside the channel. Selection
+    /// is positional so repeated names can be disambiguated explicitly.
+    pub fn route_then(&self, keep: &[usize], select: &[usize], next: &Self) -> Result<Self> {
+        let n = self.to.len();
+        if keep.len() > WIDEST - next.to.len() {
+            return Err(Error::Malformed(format!("more than {WIDEST} outputs")));
+        }
+        if let Some(&i) = keep.iter().chain(select).find(|&&i| i >= n) {
+            return Err(Error::IndexOutOfBounds(i));
+        }
+        if select.iter().map(|&i| &self.to[i]).ne(next.from.iter()) {
+            return Err(Error::Malformed("ordered channel inputs do not match".into()));
+        }
         // Expand only the new rows. Cov(old, new) = Cov(old) A^T.
         let mut rows = vec![vec![rat_zero(); n]; next.to.len()];
         for (out, row) in rows.iter_mut().zip(&next.matrix) {
@@ -284,16 +301,21 @@ impl Gauss {
         let step = Self::made(self.to.clone(), next.to.clone(), rows, next.shift.clone(), next.noise.clone());
         let added = self.then(&step)?;
         let cross = times(&step.matrix, &self.noise, n);
-        let mut all = self.clone();
+        let mut all = Self::made(
+            self.from.clone(),
+            keep.iter().map(|&i| self.to[i].clone()).collect(),
+            keep.iter().map(|&i| self.matrix[i].clone()).collect(),
+            keep.iter().map(|&i| self.shift[i].clone()).collect(),
+            part(&self.noise, keep, keep),
+        );
         all.to.extend(added.to);
         all.matrix.extend(added.matrix);
         all.shift.extend(added.shift);
-        for (i, row) in all.noise.iter_mut().enumerate() {
+        for (&i, row) in keep.iter().zip(&mut all.noise) {
             row.extend(cross.iter().map(|r| r[i].clone()));
         }
-        for (mut row, right) in cross.into_iter().zip(added.noise) {
-            row.extend(right);
-            all.noise.push(row);
+        for (row, right) in cross.into_iter().zip(added.noise) {
+            all.noise.push(keep.iter().map(|&i| row[i].clone()).chain(right).collect());
         }
         Ok(all)
     }

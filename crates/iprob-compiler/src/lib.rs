@@ -1,5 +1,6 @@
 //! Exact planning and replay for probability programs.
 #![doc = include_str!("../README.md")]
+pub mod category;
 pub mod expr;
 pub mod finite;
 pub mod fixtures;
