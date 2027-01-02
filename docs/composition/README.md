@@ -81,4 +81,4 @@ For an uncertain choice C, the switch returns whichever branch has its index. A 
 
 * [Architecture and proof boundary](architecture.md) and [fitted adapters](adapters.md)
 * [Learning results](learning.md) and [scaling measurements](scale.md)
-* [Initial audit](audit.md) and [exact regression oracles](../../crates/iprob-models/tests/laws.rs)
+* [Readiness review](readiness.md), [initial audit](audit.md) and [exact regression oracles](../../crates/iprob-models/tests/laws.rs)
