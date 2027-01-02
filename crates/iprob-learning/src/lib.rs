@@ -334,7 +334,51 @@ fn check_data(x: &Rows, y: &[Q], weights: Option<&[Q]>, task: Task, p: usize) ->
     Ok(total)
 }
 
+/// A view of a fitted tree as it is evaluated. Children are already folded.
+pub enum NodeView<'a, T> {
+    /// A leaf, including any node where the chosen depth stops the search.
+    Prediction(&'a [Q]),
+    /// Follow `below` on equality, `above` on strictly larger values.
+    Split {
+        feature: usize,
+        threshold: &'a Q,
+        below: T,
+        above: T,
+    },
+}
+
 impl Model {
+    /// Visit each selected tree bottom up, without exporting training rows.
+    /// Results follow the order of [Self::alternatives] and have equal weight.
+    /// Returning an error stops traversal immediately.
+    pub fn try_fold_trees<T, E>(
+        &self,
+        mut visit: impl FnMut(NodeView<'_, T>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<Vec<T>, E> {
+        fn fold<T, E>(
+            n: &Node,
+            depth: usize,
+            f: &mut impl FnMut(NodeView<'_, T>) -> std::result::Result<T, E>,
+        ) -> std::result::Result<T, E> {
+            if let Some(s) = n.split.as_ref().filter(|_| depth > 0) {
+                let below = fold(&s.children[0], depth - 1, f)?;
+                let above = fold(&s.children[1], depth - 1, f)?;
+                f(NodeView::Split {
+                    feature: s.feature,
+                    threshold: &s.threshold,
+                    below,
+                    above,
+                })
+            } else {
+                f(NodeView::Prediction(&n.prediction))
+            }
+        }
+        self.trees
+            .iter()
+            .map(|tree| fold(tree, self.depth, &mut visit))
+            .collect()
+    }
+
     /// Fit on x and y only. Validation chooses a common depth, with exact ties going to simpler models.
     pub fn fit(
         names: Vec<String>,

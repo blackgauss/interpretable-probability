@@ -69,7 +69,7 @@ fn lower(raw: &Value, custom: Option<&[&str]>) -> Res<Bundle> {
         }
     }
     let a: Artifact = serde_json::from_value(raw.clone())?;
-    if a.selected.is_empty() || a.nodes.len() > 1536 || a.observed.len() < 2 {
+    if a.selected.is_empty() || a.nodes.len() > 1536 || (custom.is_none() && a.observed.len() < 2) {
         return Err("node budget or missing selection".into());
     }
     let mut width = BTreeMap::new();
@@ -121,15 +121,17 @@ fn lower(raw: &Value, custom: Option<&[&str]>) -> Res<Bundle> {
     if obs.len() != a.observed.len() || obs.iter().any(|n| !width.contains_key(*n)) {
         return Err("bad observation mapping".into());
     }
-    let x = a.observed[0].as_str();
-    let y = a.observed[1].as_str();
-    let mut queries = vec![Question::about(&[x, y]), Question::about(&[y])];
-    if let Some(h) = a.nodes.iter().find(|node| !obs.contains(&node.name)) {
-        queries.push(Question::about(&[x, &h.name]));
-    }
-    if let Some(outputs) = custom {
-        queries = vec![Question::about(outputs)];
-    }
+    let queries = if let Some(outputs) = custom {
+        vec![Question::about(outputs)]
+    } else {
+        let x = a.observed[0].as_str();
+        let y = a.observed[1].as_str();
+        let mut queries = vec![Question::about(&[x, y]), Question::about(&[y])];
+        if let Some(h) = a.nodes.iter().find(|node| !obs.contains(&node.name)) {
+            queries.push(Question::about(&[x, &h.name]));
+        }
+        queries
+    };
     let mut keep = BTreeSet::new();
     for q in &queries {
         let (w, p, o) = indices(&a, &q.outputs)?;

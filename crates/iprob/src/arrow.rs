@@ -96,6 +96,12 @@ impl Space {
         found.ok_or_else(|| Error::Malformed(format!("`{}` has no factor `{name}`", self.name())))
     }
 
+    /// A checked projection to one factor's space, preserving its ordered labels.
+    pub fn component(&self, k: usize) -> Result<Space> {
+        if k >= self.factors() { return Err(Error::IndexOutOfBounds(k)); }
+        Ok(self.only(k))
+    }
+
     /// One factor on its own.
     pub(crate) fn only(&self, k: usize) -> Space {
         Space { factors: vec![self.factors[k].clone()] }
