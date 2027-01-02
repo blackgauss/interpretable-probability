@@ -4,3 +4,4 @@ __pycache__/
 /python/build/
 
 /examples/tour/target/
+/examples/composition/target/

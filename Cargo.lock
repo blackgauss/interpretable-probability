@@ -147,6 +147,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "iprob-models"
+version = "0.1.0"
+dependencies = [
+ "iprob",
+ "iprob-compiler",
+ "iprob-data",
+ "iprob-learning",
+ "rand",
+ "rand_chacha",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "iprob-structure"
 version = "0.1.0"
 dependencies = [

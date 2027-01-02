@@ -1,0 +1,11 @@
+[workspace]
+[package]
+name = "composition-client"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+iprob = { path = "../../crates/iprob" }
+iprob-models = { path = "../../crates/iprob-models" }
+serde_json = "1"
