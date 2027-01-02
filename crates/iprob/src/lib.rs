@@ -139,7 +139,10 @@ pub fn rat_rounded(value: f64, places: u32) -> Option<Rational> {
         return None;
     }
     let scale = BigInt::from(10).pow(places);
-    Some(Rational::new((rat_float(value)? * &scale).round().to_integer(), scale))
+    Some(Rational::new(
+        (rat_float(value)? * &scale).round().to_integer(),
+        scale,
+    ))
 }
 
 /// Zero, without naming a trait: `Ratio`'s `Default` instance is zero.

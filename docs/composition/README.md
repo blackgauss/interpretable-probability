@@ -78,6 +78,7 @@ With a fair source the odds after two reports equal the prior odds times two lik
 For an uncertain choice C, the switch returns whichever branch has its index. A fixed prior gives a mixture. A conditional arrow gives a context-dependent gate. Observations can update the choice. In the [persistence example](../../crates/iprob-models/examples/persistence.rs), observing success moves an active-state probability from 1/3 to 2/3. If the same state persists, the next success probability is 3/5. With fresh choices given context it stays 2/5. Each step uses fresh noise and the same parameter values. A declared finite horizon keeps the graph acyclic. Editing a stored coefficient does not automatically retie other copies. Rebuild from the common parameter source.
 
 ## Further reading
+* [Categorical wiring, Gaussian diagrams and mixed posteriors](category.md)
 
 * [Architecture and proof boundary](architecture.md) and [fitted adapters](adapters.md)
 * [Learning results](learning.md) and [scaling measurements](scale.md)

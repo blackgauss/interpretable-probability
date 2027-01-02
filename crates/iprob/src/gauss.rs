@@ -255,7 +255,11 @@ impl Gauss {
                 return Err(Error::SizeMismatch { got, want });
             }
         }
-        Ok(Self { from: names(from), to: names(to), ..self.clone() })
+        Ok(Self {
+            from: names(from),
+            to: names(to),
+            ..self.clone()
+        })
     }
 
     /// Keep the current outputs and append a mechanism reading them by name.
@@ -268,7 +272,9 @@ impl Gauss {
         let mut select = Vec::new();
         for name in &next.from {
             let mut hits = self.to.iter().enumerate().filter(|(_, x)| *x == name);
-            let (i, _) = hits.next().ok_or_else(|| Error::Malformed(format!("missing input {name}")))?;
+            let (i, _) = hits
+                .next()
+                .ok_or_else(|| Error::Malformed(format!("missing input {name}")))?;
             if hits.next().is_some() {
                 return Err(Error::Malformed(format!("ambiguous input {name}")));
             }
@@ -289,7 +295,9 @@ impl Gauss {
             return Err(Error::IndexOutOfBounds(i));
         }
         if select.iter().map(|&i| &self.to[i]).ne(next.from.iter()) {
-            return Err(Error::Malformed("ordered channel inputs do not match".into()));
+            return Err(Error::Malformed(
+                "ordered channel inputs do not match".into(),
+            ));
         }
         // Expand only the new rows. Cov(old, new) = Cov(old) A^T.
         let mut rows = vec![vec![rat_zero(); n]; next.to.len()];
@@ -298,7 +306,13 @@ impl Gauss {
                 out[i] += a;
             }
         }
-        let step = Self::made(self.to.clone(), next.to.clone(), rows, next.shift.clone(), next.noise.clone());
+        let step = Self::made(
+            self.to.clone(),
+            next.to.clone(),
+            rows,
+            next.shift.clone(),
+            next.noise.clone(),
+        );
         let added = self.then(&step)?;
         let cross = times(&step.matrix, &self.noise, n);
         let mut all = Self::made(
@@ -315,7 +329,8 @@ impl Gauss {
             row.extend(cross.iter().map(|r| r[i].clone()));
         }
         for (row, right) in cross.into_iter().zip(added.noise) {
-            all.noise.push(keep.iter().map(|&i| row[i].clone()).chain(right).collect());
+            all.noise
+                .push(keep.iter().map(|&i| row[i].clone()).chain(right).collect());
         }
         Ok(all)
     }

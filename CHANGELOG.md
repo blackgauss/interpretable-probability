@@ -2,6 +2,8 @@
 
 ## Unreleased experiments
 
+- Try [categorical programs](docs/composition/category.md) and compiler replay for affine Gaussian and mixed laws. Core adds Gaussian boundary renaming, indexed routing, onward and opt-in decimal rounding.
+
 - Add [iprob-models](docs/composition/README.md) for finite fitted mechanisms, uncertainty features and compiler replay. Add checked access to a space factor, selected tree traversal and compiler scope and size checks. Custom queries can address a singleton graph. Legacy certificates keep their original observation requirements.
 
 ## 0.1.0 source candidate (unreleased)
