@@ -248,6 +248,56 @@ impl Gauss {
         &self.noise
     }
 
+    /// Change the names on either boundary in place order. No permutation or resampling.
+    pub fn renamed(&self, from: &[&str], to: &[&str]) -> Result<Self> {
+        for (got, want) in [(from.len(), self.from.len()), (to.len(), self.to.len())] {
+            if got != want {
+                return Err(Error::SizeMismatch { got, want });
+            }
+        }
+        Ok(Self { from: names(from), to: names(to), ..self.clone() })
+    }
+
+    /// Keep the current outputs and append a mechanism reading them by name.
+    /// A repeated argument reads the same draw. Each referenced name must be unique.
+    pub fn onward(&self, next: &Self) -> Result<Self> {
+        let n = self.to.len();
+        if n + next.to.len() > WIDEST {
+            return Err(Error::Malformed(format!("more than {WIDEST} outputs")));
+        }
+        let mut select = Vec::new();
+        for name in &next.from {
+            let mut hits = self.to.iter().enumerate().filter(|(_, x)| *x == name);
+            let (i, _) = hits.next().ok_or_else(|| Error::Malformed(format!("missing input {name}")))?;
+            if hits.next().is_some() {
+                return Err(Error::Malformed(format!("ambiguous input {name}")));
+            }
+            select.push(i);
+        }
+        // Expand only the new rows. Cov(old, new) = Cov(old) A^T.
+        let mut rows = vec![vec![rat_zero(); n]; next.to.len()];
+        for (out, row) in rows.iter_mut().zip(&next.matrix) {
+            for (&i, a) in select.iter().zip(row) {
+                out[i] += a;
+            }
+        }
+        let step = Self::made(self.to.clone(), next.to.clone(), rows, next.shift.clone(), next.noise.clone());
+        let added = self.then(&step)?;
+        let cross = times(&step.matrix, &self.noise, n);
+        let mut all = self.clone();
+        all.to.extend(added.to);
+        all.matrix.extend(added.matrix);
+        all.shift.extend(added.shift);
+        for (i, row) in all.noise.iter_mut().enumerate() {
+            row.extend(cross.iter().map(|r| r[i].clone()));
+        }
+        for (mut row, right) in cross.into_iter().zip(added.noise) {
+            row.extend(right);
+            all.noise.push(row);
+        }
+        Ok(all)
+    }
+
     /// First this arrow, then `next`.
     pub fn then(&self, next: &Gauss) -> Result<Self> {
         if self.to != next.from {

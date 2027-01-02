@@ -131,6 +131,17 @@ pub fn rat_float(f: f64) -> Option<Rational> {
     Rational::from_float(f)
 }
 
+/// Round the exact binary input to a decimal grid, ties away from zero.
+/// Returns None for nonfinite numbers or more than 4096 fractional places.
+/// For exact decimal text use iprob_data::number instead.
+pub fn rat_rounded(value: f64, places: u32) -> Option<Rational> {
+    if places > 4096 {
+        return None;
+    }
+    let scale = BigInt::from(10).pow(places);
+    Some(Rational::new((rat_float(value)? * &scale).round().to_integer(), scale))
+}
+
 /// Zero, without naming a trait: `Ratio`'s `Default` instance is zero.
 pub fn rat_zero() -> Rational {
     Rational::default()
