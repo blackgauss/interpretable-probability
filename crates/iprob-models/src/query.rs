@@ -34,6 +34,7 @@ impl Query {
     }
 }
 struct Slice {
+    cells: usize,
     start: usize,
     width: usize,
 }
@@ -73,9 +74,16 @@ impl Compiled {
         self.slice.run(&self.bound)
     }
     pub fn proof(&self) -> Res<Value> {
+        // Three copies of the answer may be present (joint, checked rows,
+        // selection). Reserve half the certificate for the program and plan.
+        let bits = self.metrics().bits.small().ok_or("unbounded proof")?;
+        if self.slice.cells.saturating_mul(3 * (bits + 16)) > 64 << 20 {
+            return Err("estimated proof answer exceeds byte budget".into());
+        }
         let answer = self.run()?.0;
         let mut record = self.bound.proof()?;
         record["selection"] = claim(&self.query, &answer);
+        compiler::check_record_size(&record)?;
         Ok(record)
     }
 }
@@ -83,7 +91,12 @@ fn claim(q: &Query, answer: &[Rational]) -> Value {
     json!({"query":q,"exact":answer.iter().map(ToString::to_string).collect::<Vec<_>>()})
 }
 impl Model {
-    fn prepare(&self, q: &Query, b: Budget, cache: &mut Cache) -> Res<(Slice, Shape)> {
+    fn prepare(
+        &self,
+        q: &Query,
+        b: Budget,
+        cache: Option<&mut Cache>,
+    ) -> Res<(Slice, Shape, BTreeSet<usize>)> {
         self.closed()?;
         if q.targets.is_empty() || q.targets.len() + q.evidence.len() > 16 {
             return Err("need a target and at most 16 total axes".into());
@@ -112,9 +125,13 @@ impl Model {
                     .ok_or_else(|| format!("unknown axis {n}"))
             })
             .collect::<Result<_, _>>()?;
-        let shape = cache
-            .estimate(&widths, &parents, &outputs, b)
-            .map_err(|e| format!("scope {axes:?}: {e}"))?;
+        let (shape, active) = match cache {
+            Some(c) => c
+                .estimate(&widths, &parents, &outputs, b)
+                .map(|s| (s, BTreeSet::new())),
+            None => compiler::estimate_scope(&widths, &parents, &outputs, b),
+        }
+        .map_err(|e| format!("scope {axes:?}: {e}"))?;
         let mut row = 0;
         for (n, v) in &q.evidence {
             let s = self.space(n)?;
@@ -126,26 +143,37 @@ impl Model {
             .product();
         Ok((
             Slice {
+                cells: outputs.iter().map(|&i| widths[i]).product(),
                 start: row * width,
                 width,
             },
             shape,
+            active,
         ))
     }
     pub fn estimate(&self, q: &Query, b: Budget) -> Res<Shape> {
-        Ok(self.prepare(q, b, &mut Cache::default())?.1)
+        Ok(self.prepare(q, b, None)?.1)
     }
     pub fn direct(&self, q: &Query, b: Budget) -> Res<Vec<Rational>> {
-        let (slice, _) = self.prepare(q, b, &mut Cache::default())?;
+        let (slice, shape, active) = self.prepare(q, b, None)?;
         let mut d = Diagram::new();
-        for x in self.nodes() {
+        let mut bits = 1usize;
+        let limits = compiler::plan::Limits::default();
+        for i in active {
+            let x = &self.nodes()[i];
+            let law = x.law()?;
+            // The product of active table denominators clears every path.
+            bits += compiler::plan::common_bits(law.iter().flatten()) as usize;
+            if bits > limits.bits || shape.peak.saturating_mul(128 + bits / 4) > limits.bytes {
+                return Err(format!("direct arithmetic budget at {}", x.name).into());
+            }
             let parents: Vec<_> = x.parents.iter().map(String::as_str).collect();
-            d.push(&self.space(&x.name)?, &parents, &x.law()?)?;
+            d.push(&self.space(&x.name)?, &parents, &law)?;
         }
         slice.normalize(d.joint(&q.axes())?.at(0))
     }
     pub fn compile(&self, q: &Query, b: Budget) -> Res<Compiled> {
-        let (slice, _) = self.prepare(q, b, &mut Cache::default())?;
+        let (slice, _, _) = self.prepare(q, b, None)?;
         let bound = compiler::compile(&self.packet()?, &q.axes(), b)?;
         Ok(Compiled {
             bound,
@@ -154,7 +182,7 @@ impl Model {
         })
     }
     pub fn run_cached(&self, q: &Query, b: Budget, c: &mut Cache) -> Res<(Vec<Rational>, Counts)> {
-        let (slice, _) = self.prepare(q, b, c)?;
+        let (slice, _, _) = self.prepare(q, b, Some(c))?;
         slice.run(c.bind(&self.packet()?, &q.axes(), b)?)
     }
     /// Replay against an independently supplied composition, question and budget.

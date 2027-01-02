@@ -475,6 +475,11 @@ mod tests {
     }
 }
 
+/// Enforce the replay size limit after adding application-specific claims.
+pub fn check_record_size(record: &Value) -> Res<()> {
+    guard(record, 128 << 20)
+}
+
 fn guard(raw: &Value, cap: usize) -> Res<()> {
     struct Quota(usize);
     impl std::io::Write for Quota {
@@ -550,6 +555,17 @@ pub fn estimate(
 ) -> Res<Shape> {
     Ok(shape(widths, parents, outputs, budget)?.0)
 }
+/// Return the same preflight as [estimate], plus topological node indices
+/// required by the question. The caller must still validate every local law.
+pub fn estimate_scope(
+    widths: &[usize],
+    parents: &[Vec<usize>],
+    outputs: &[usize],
+    budget: Budget,
+) -> Res<(Shape, BTreeSet<usize>)> {
+    shape(widths, parents, outputs, budget)
+}
+
 fn shape(
     w: &[usize],
     p: &[Vec<usize>],
