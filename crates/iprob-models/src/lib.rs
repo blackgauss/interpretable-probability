@@ -6,3 +6,7 @@ mod query;
 pub use iprob_compiler::{Budget, Res};
 pub use model::Model;
 pub use query::{Compiled, Mechanism, Query};
+
+/// Shared symbolic wiring for finite, Gaussian and mixed mechanisms.
+pub use iprob_compiler::category;
+mod bridge;
