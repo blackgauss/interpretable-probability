@@ -14,3 +14,7 @@ Use the UCI Bike Sharing Dataset, day.csv sorted by numeric instant. Predict cas
 
 Fit supervised learners only with strictly earlier stages. In synthetic episodes use stages of sizes 800, 400, 300, 200 and 300. Declare calendar categories and sign alphabet up front. Initial trees use depth 4, stacks use depth 3; minimum leaf 5 and two pseudo-observations toward the fit mean. Compare constant, individual views, flat, average, confidence routing (ties favor first), trees on hard labels and positive probabilities, and a second stack on the prior stack plus both experts. Evaluate all candidates on identical rows. Keep original fits frozen throughout. No tuning or test-driven stopping.
 
+
+## Supplemental control
+
+After seeing the two noise settings, add a third with both error rates 1/2, keeping the seeds, sizes, formulas and selection policy fixed. Neither report contains information about reward under this law. Compare the observed test scores to the known 1/2 probability. For each of the three settings, check all four report patterns against the frozen generative diagram by direct and compiled inference. This supplements the original comparisons without changing their selection.
