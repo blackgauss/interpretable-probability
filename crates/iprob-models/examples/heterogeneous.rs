@@ -13,6 +13,45 @@ fn main() -> Res<()> {
         .collect();
     let learned = hidden_class.learn(&observed, 2, 19)?;
     let sensor = hidden(&learned, &["readout", "witness"])?;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if let [mode, directory] = &args[..] {
+        use std::{fs, io::Read, path::Path};
+        let path = Path::new(directory);
+        let q = Query::new(&["source"], &[("witness", "1")]);
+        let b = Budget::default();
+        let expected = learned.model.given(&[("witness", "1")], &["source"])?;
+        let model = path.join("model.json");
+        let proof = path.join("proof.json");
+        match mode.as_str() {
+            "write" => {
+                fs::create_dir_all(path)?;
+                fs::write(model, sensor.save()?)?;
+                fs::write(proof, serde_json::to_vec(&sensor.compile(&q, b)?.proof()?)?)?;
+            }
+            "verify" => {
+                // The seeded fit above reconstructs the expected model independently.
+                let read = |file, cap: u64| -> Res<Vec<u8>> {
+                    let mut bytes = vec![];
+                    fs::File::open(file)?
+                        .take(cap + 1)
+                        .read_to_end(&mut bytes)?;
+                    if bytes.len() as u64 > cap {
+                        return Err("file budget".into());
+                    }
+                    Ok(bytes)
+                };
+                assert_eq!(sensor.save()?, read(model, 4 << 20)?);
+                let result =
+                    sensor.verify(&q, b, &serde_json::from_slice(&read(proof, 128 << 20)?)?)?;
+                assert_eq!(result, expected.at(0));
+                println!("Replayed P(source=1 | witness=1) = {}", result[1]);
+                return Ok(());
+            }
+            _ => return Err("expected write or verify".into()),
+        }
+    } else if !args.is_empty() {
+        return Err("expected [write|verify DIRECTORY]".into());
+    }
     let band = quotient(&Information::by(&readout, |i| i / 2))?;
 
     let tree = Tree::fit(

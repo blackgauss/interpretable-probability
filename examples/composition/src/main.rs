@@ -1,6 +1,6 @@
 use iprob::{rat_int as r, Arrow, Counts, Space};
 use iprob_models::{Budget, Model, Query, Res};
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, io::Read, path::PathBuf};
 fn sensor_pair() -> Res<Model> {
     let h = Space::new("source", &["off", "on"])?;
     let lamp = Space::new("lamp", &["dark", "lit"])?;
@@ -33,6 +33,16 @@ fn sensor_pair() -> Res<Model> {
     m.add("spare", &[], &Arrow::uniform(&lamp)?, "unused control")?;
     Ok(m)
 }
+fn read(path: &std::path::Path, cap: u64) -> Res<Vec<u8>> {
+    let mut bytes = vec![];
+    fs::File::open(path)?
+        .take(cap + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
+        return Err("oversized record".into());
+    }
+    Ok(bytes)
+}
 fn main() -> Res<()> {
     let args = env::args().collect::<Vec<_>>();
     if args.len() != 3 {
@@ -54,7 +64,23 @@ fn main() -> Res<()> {
         "write" => {
             fs::create_dir_all(&dir)?;
             fs::write(&model, m.save()?)?;
-            let frozen = Model::load(&fs::read(&model)?)?;
+            let frozen = Model::load(&read(&model, 4 << 20)?)?;
+            let scope = frozen.inspect(&q, b)?;
+            for part in &scope {
+                let status = if part.relevant { "active" } else { "pruned" };
+                println!(
+                    "{status} {} {:?} <- {:?} ({})",
+                    part.name, part.labels, part.parents, part.provenance
+                );
+            }
+            assert_eq!(
+                scope
+                    .iter()
+                    .filter(|x| !x.relevant)
+                    .map(|x| x.name)
+                    .collect::<Vec<_>>(),
+                ["spare"]
+            );
             let prior = frozen.direct(&Query::new(&["truth"], &[]), b)?;
             let mut odds = &prior[1] / &prior[0];
             println!(
@@ -84,7 +110,7 @@ fn main() -> Res<()> {
             assert_eq!(answer[1], &odds / (r(1) + &odds));
             assert_eq!(answer, frozen.direct(&q, b)?);
             println!(
-                "on {} vs off {}. {} active mechanisms, spare pruned.",
+                "on {} vs off {}. {} active mechanisms.",
                 answer[1],
                 answer[0],
                 frozen.estimate(&q, b)?.live
@@ -97,8 +123,8 @@ fn main() -> Res<()> {
             println!("Four-entry limit refused {refusal}");
         }
         "verify" => {
-            assert_eq!(fs::read(model)?, m.save()?);
-            let law = m.verify(&q, b, &serde_json::from_slice(&fs::read(proof)?)?)?;
+            assert_eq!(read(&model, 4 << 20)?, m.save()?);
+            let law = m.verify(&q, b, &serde_json::from_slice(&read(&proof, 128 << 20)?)?)?;
             assert_eq!(law[1], r(16) / r(17));
             println!("Independent replay gave {}", law[1]);
         }

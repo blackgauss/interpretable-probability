@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased experiments
+
+- Add [iprob-models](docs/composition/README.md) for finite fitted mechanisms, uncertainty features and compiler replay. Add checked access to a space factor, selected tree traversal and compiler scope and size checks. Custom queries can address a singleton graph. Legacy certificates keep their original observation requirements.
+
 ## 0.1.0 source candidate (unreleased)
 
 - Follow one finite measurement from counts to a decision in [the mathematical guide](docs/first-principles.md). The earlier front-page model comparison lives in [the walkthrough](docs/walkthrough.md).

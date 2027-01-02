@@ -36,6 +36,7 @@ iprob = { path = "../iprob/crates/iprob" }
 | What does a fitted model say, and how far off is it? | [A table, five questions](docs/walkthrough.md) · [Write a model](docs/your-own-model.md) |
 | Can I trust a prediction about a new person? | [Three runnable examples](docs/tour.md) · [Weighted cohorts](docs/learning/practitioner.md) |
 | How do I run this from another language? | [JSON cases](docs/iprob-json.md) · [Training JSON](docs/iprob-train-json.md) · [Optional Python client](python/README.md) |
+| How do I connect fitted models? | [Composition, shared draws and posterior queries](docs/composition/README.md) · [Scaling study](docs/composition/scale.md) |
 | How do I check a compiled answer? | [Replay a certificate](docs/tour.md#verify-a-small-answer-in-a-large-space) · [Compiler reference](crates/iprob-compiler/README.md) |
 | Which crate owns this operation? | [Crate map](docs/release/audit.md) · [Learning architecture](docs/learning/architecture.md) |
 

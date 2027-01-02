@@ -82,3 +82,26 @@ fn proof_and_cache_keys() -> Res<()> {
     assert_eq!(c.plan_hits, 1);
     Ok(())
 }
+
+#[test]
+fn rebinding_an_argument_changes_the_program() -> Res<()> {
+    let x = Space::numbered("x", 2)?;
+    let mut m = Model::new();
+    m.input(&x)?;
+    m.add("read", &["x"], &Arrow::identity(&x)?, "copy")?;
+    let q = Query::new(&["read"], &[]);
+    let b = Budget::default();
+    let mut cache = Cache::default();
+    let off = m.bind(&[("x", "0")])?;
+    let on = m.bind(&[("x", "1")])?;
+    assert_ne!(
+        off.run_cached(&q, b, &mut cache)?.0,
+        on.run_cached(&q, b, &mut cache)?.0
+    );
+    assert_eq!((cache.shape_hits, cache.plan_hits), (1, 0));
+    assert!(on.verify(&q, b, &off.compile(&q, b)?.proof()?).is_err());
+    let scope = on.inspect(&q, b)?;
+    assert_eq!(scope[1].parents, ["x"]);
+    assert!(scope.iter().all(|x| x.relevant));
+    Ok(())
+}

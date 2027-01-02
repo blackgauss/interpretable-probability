@@ -9,6 +9,17 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A borrowed local mechanism in application order. Relevance is structural,
+/// before any coefficient-dependent simplifications.
+#[derive(Debug)]
+pub struct Mechanism<'a> {
+    pub name: &'a str,
+    pub parents: &'a [String],
+    pub labels: &'a [String],
+    pub provenance: &'a str,
+    pub relevant: bool,
+}
+
 /// Node names, with evidence in explicit order. Resolve aliases using Model::output.
 #[derive(Clone, Debug, Serialize)]
 pub struct Query {
@@ -151,9 +162,27 @@ impl Model {
             active,
         ))
     }
+    /// Trace the compiler's ancestor selection without copying probability tables.
+    pub fn inspect(&self, q: &Query, b: Budget) -> Res<Vec<Mechanism<'_>>> {
+        let (_, _, active) = self.prepare(q, b, None)?;
+        Ok(self
+            .nodes()
+            .iter()
+            .enumerate()
+            .map(|(i, x)| Mechanism {
+                name: &x.name,
+                parents: &x.parents,
+                labels: &x.labels,
+                provenance: &x.provenance,
+                relevant: active.contains(&i),
+            })
+            .collect())
+    }
+    /// Structural preflight. Compilation separately checks arithmetic and lowering.
     pub fn estimate(&self, q: &Query, b: Budget) -> Res<Shape> {
         Ok(self.prepare(q, b, None)?.1)
     }
+    /// Reference elimination with Diagram, restricted to the active scope.
     pub fn direct(&self, q: &Query, b: Budget) -> Res<Vec<Rational>> {
         let (slice, shape, active) = self.prepare(q, b, None)?;
         let mut d = Diagram::new();
@@ -164,7 +193,12 @@ impl Model {
             let law = x.law()?;
             // The product of active table denominators clears every path.
             bits += compiler::plan::common_bits(law.iter().flatten()) as usize;
-            if bits > limits.bits || shape.peak.saturating_mul(128 + bits / 4) > limits.bytes {
+            if bits > limits.bits
+                || shape
+                    .peak
+                    .saturating_mul(compiler::plan::BYTES_PER_ENTRY + bits / 4)
+                    > limits.bytes
+            {
                 return Err(format!("direct arithmetic budget at {}", x.name).into());
             }
             let parents: Vec<_> = x.parents.iter().map(String::as_str).collect();
@@ -172,6 +206,7 @@ impl Model {
         }
         slice.normalize(d.joint(&q.axes())?.at(0))
     }
+    /// Bind the joint plan. Impossible observations fail on execution.
     pub fn compile(&self, q: &Query, b: Budget) -> Res<Compiled> {
         let (slice, _, _) = self.prepare(q, b, None)?;
         let bound = compiler::compile(&self.packet()?, &q.axes(), b)?;
@@ -181,6 +216,7 @@ impl Model {
             slice,
         })
     }
+    /// Reuse the compiler's single-slot cache. Every call evaluates the joint.
     pub fn run_cached(&self, q: &Query, b: Budget, c: &mut Cache) -> Res<(Vec<Rational>, Counts)> {
         let (slice, _, _) = self.prepare(q, b, Some(c))?;
         slice.run(c.bind(&self.packet()?, &q.axes(), b)?)
