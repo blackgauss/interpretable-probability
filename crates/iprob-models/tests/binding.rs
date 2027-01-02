@@ -48,6 +48,7 @@ fn proof_and_cache_keys() -> Res<()> {
     m.run_cached(&q, policy, &mut c)?;
     assert_eq!((c.shape_hits, c.plan_hits), (1, 1));
     for (ptr, value) in [
+        ("/nodes/1/provenance", json!("changed inactive source")),
         ("/nodes/0/rows/0", json!(["1/2", "1/2"])),
         ("/nodes/2/rows/0", json!(["1", "0"])),
         ("/nodes/4/parents/0", json!("fresh")),

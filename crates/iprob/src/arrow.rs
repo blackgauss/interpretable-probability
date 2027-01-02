@@ -98,7 +98,9 @@ impl Space {
 
     /// A checked projection to one factor's space, preserving its ordered labels.
     pub fn component(&self, k: usize) -> Result<Space> {
-        if k >= self.factors() { return Err(Error::IndexOutOfBounds(k)); }
+        if k >= self.factors() {
+            return Err(Error::IndexOutOfBounds(k));
+        }
         Ok(self.only(k))
     }
 
